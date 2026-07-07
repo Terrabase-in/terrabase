@@ -1,4 +1,4 @@
-import { parseStatements, findAll } from '@terrabase-v2/pg-ast';
+import { parseStatements } from '@terrabase-v2/pg-ast';
 import type { Node } from '@terrabase-v2/pg-ast';
 
 /** A column that might benefit from an index, with its table when known. */
@@ -41,6 +41,40 @@ function payloadOf(node: Node): Record<string, unknown> | undefined {
     : undefined;
 }
 
+const TAG_PATTERN = /^[A-Z]/;
+
+/**
+ * Collect the payload of every `ColumnRef` under `value`, but never descend into
+ * a subquery's projection: any `targetList` key (a SELECT list, whether the top
+ * statement's or a nested `SubLink`/`RangeSubselect`/CTE subquery's) is skipped.
+ * A subquery's own `WHERE`/`JOIN` filters are still visited — those columns are
+ * filtered on, so they remain legitimate candidates.
+ */
+function collectColumnRefs(value: unknown, out: unknown[]): void {
+  if (Array.isArray(value)) {
+    for (const item of value) collectColumnRefs(item, out);
+    return;
+  }
+  if (value === null || typeof value !== 'object') return;
+
+  const entries = Object.entries(value);
+  const first = entries[0];
+  if (entries.length === 1 && first !== undefined && TAG_PATTERN.test(first[0])) {
+    const [tag, payload] = first;
+    if (tag === 'ColumnRef') {
+      out.push(payload);
+      return;
+    }
+    collectColumnRefs(payload, out);
+    return;
+  }
+
+  for (const [key, val] of entries) {
+    if (key === 'targetList') continue; // never descend into a SELECT projection list
+    collectColumnRefs(val, out);
+  }
+}
+
 /**
  * Parse `sql` and collect the columns referenced in its filter/order clauses —
  * `WHERE`, `JOIN ... ON`, `GROUP BY`, `ORDER BY` — across every statement. The
@@ -59,7 +93,9 @@ export async function extractCandidates(sql: string): Promise<Candidate[]> {
     for (const clause of CANDIDATE_CLAUSES) {
       const subtree = payload[clause];
       if (subtree === undefined) continue;
-      for (const ref of findAll(subtree, 'ColumnRef')) {
+      const refs: unknown[] = [];
+      collectColumnRefs(subtree, refs);
+      for (const ref of refs) {
         const candidate = columnRefToCandidate(ref);
         if (!candidate) continue;
         const dedupeKey = `${candidate.table ?? ''}\x00${candidate.column}`;

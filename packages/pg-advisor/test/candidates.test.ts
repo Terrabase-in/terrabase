@@ -50,4 +50,23 @@ describe('extractCandidates', () => {
     const cands = await extractCandidates('UPDATE t SET x = 1 WHERE t.tenant_id = 7');
     expect(cands).toContainEqual({ table: 't', column: 'tenant_id' });
   });
+
+  it('does not leak a subquery projection column from a FROM subselect', async () => {
+    const cands = await extractCandidates(
+      'SELECT * FROM (SELECT secret_col FROM inner_t) s WHERE s.a = 1',
+    );
+    const cols = cands.map((c) => c.column);
+    expect(cols).not.toContain('secret_col');
+    expect(cands).toContainEqual({ table: 's', column: 'a' });
+  });
+
+  it('does not leak a subquery projection column from a WHERE sublink', async () => {
+    const cands = await extractCandidates(
+      'SELECT * FROM t WHERE t.a IN (SELECT u.other_col FROM u WHERE u.b = 5)',
+    );
+    const cols = cands.map((c) => c.column);
+    expect(cols).not.toContain('other_col');
+    // the outer filter column is still a candidate
+    expect(cands).toContainEqual({ table: 't', column: 'a' });
+  });
 });
