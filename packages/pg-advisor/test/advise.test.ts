@@ -122,6 +122,33 @@ describe('adviseIndex — Tier-2 (HypoPG present)', () => {
   });
 });
 
+describe('adviseIndex — Tier-2 relation resolution (F1)', () => {
+  it('recommends an index for an UNQUALIFIED column on the sole base relation', async () => {
+    const { runner } = makeRunner({
+      hypopg: true,
+      explainFor: (ddl) => (ddl ? indexScanPlan(10, '<1>btree_orders') : seqScanPlan(1000)),
+    });
+    const recs = await adviseIndex(runner, 'SELECT * FROM orders WHERE customer_id = 42');
+    expect(recs).toHaveLength(1);
+    expect(recs[0]?.tier).toBe(2);
+    expect(recs[0]?.table).toBe('orders');
+    expect(recs[0]?.columns).toEqual(['customer_id']);
+  });
+
+  it('resolves a table alias to the real relation in the recommendation and DDL', async () => {
+    const { runner } = makeRunner({
+      hypopg: true,
+      explainFor: (ddl) => (ddl ? indexScanPlan(10, '<1>btree_orders') : seqScanPlan(1000)),
+    });
+    const recs = await adviseIndex(runner, 'SELECT * FROM orders o WHERE o.customer_id = 1');
+    expect(recs).toHaveLength(1);
+    expect(recs[0]?.table).toBe('orders');
+    // DDL targets the real relation, never the alias `o`.
+    expect(recs[0]?.ddl).toContain('orders');
+    expect(recs[0]?.ddl).not.toMatch(/\bON o\b/);
+  });
+});
+
 describe('adviseIndex — Tier-1 fallback (no HypoPG)', () => {
   const sql = 'SELECT * FROM orders WHERE orders.customer_id = 1';
 

@@ -75,12 +75,87 @@ function collectColumnRefs(value: unknown, out: unknown[]): void {
   }
 }
 
+/** Collect the raw candidates (qualifier as written) from one statement payload. */
+function collectRawCandidates(payload: Record<string, unknown>): Candidate[] {
+  const out: Candidate[] = [];
+  for (const clause of CANDIDATE_CLAUSES) {
+    const subtree = payload[clause];
+    if (subtree === undefined) continue;
+    const refs: unknown[] = [];
+    collectColumnRefs(subtree, refs);
+    for (const ref of refs) {
+      const candidate = columnRefToCandidate(ref);
+      if (candidate) out.push(candidate);
+    }
+  }
+  return out;
+}
+
+/**
+ * A statement's base relations: the alias/relname → real relname map and the
+ * ordered list of `RangeVar` relnames actually in `FROM`. Subqueries in `FROM`
+ * (`RangeSubselect`) are deliberately excluded — they are not relations we can
+ * build an index on.
+ */
+interface RelationScope {
+  aliasToRelname: Map<string, string>;
+  baseRelations: string[];
+}
+
+/** Fold one `FROM` item (`RangeVar`, `JoinExpr`, …) into `scope`. */
+function collectFromItem(item: unknown, scope: RelationScope): void {
+  if (item === null || typeof item !== 'object') return;
+  const first = Object.entries(item)[0];
+  if (first === undefined) return;
+  const [tag, payload] = first;
+  if (payload === null || typeof payload !== 'object') return;
+  const p = payload as Record<string, unknown>;
+
+  if (tag === 'RangeVar') {
+    const relname = p['relname'];
+    if (typeof relname !== 'string') return;
+    scope.baseRelations.push(relname);
+    scope.aliasToRelname.set(relname, relname);
+    const alias = p['alias'];
+    const aliasname =
+      alias !== null && typeof alias === 'object'
+        ? (alias as { aliasname?: unknown }).aliasname
+        : undefined;
+    if (typeof aliasname === 'string') scope.aliasToRelname.set(aliasname, relname);
+  } else if (tag === 'JoinExpr') {
+    collectFromItem(p['larg'], scope);
+    collectFromItem(p['rarg'], scope);
+  }
+  // RangeSubselect / functions / VALUES: not indexable base relations — skip.
+}
+
+/** Build the {@link RelationScope} for one statement payload from its `fromClause`. */
+function buildRelationScope(payload: Record<string, unknown>): RelationScope {
+  const scope: RelationScope = { aliasToRelname: new Map(), baseRelations: [] };
+  const from = payload['fromClause'];
+  if (Array.isArray(from)) {
+    for (const item of from) collectFromItem(item, scope);
+  }
+  return scope;
+}
+
+/** Resolve a candidate's qualifier to a real relname, or `undefined` if it can't
+ * be attributed to exactly one base relation in scope. */
+function resolveTable(qualifier: string | undefined, scope: RelationScope): string | undefined {
+  if (qualifier === undefined) {
+    // Unqualified: safe to attribute only when there is exactly one base relation.
+    return scope.baseRelations.length === 1 ? scope.baseRelations[0] : undefined;
+  }
+  return scope.aliasToRelname.get(qualifier);
+}
+
 /**
  * Parse `sql` and collect the columns referenced in its filter/order clauses —
  * `WHERE`, `JOIN ... ON`, `GROUP BY`, `ORDER BY` — across every statement. The
  * target/SELECT list is intentionally excluded (those columns are projected, not
- * filtered on). Results are de-duplicated by `table|column`, preserving first
- * appearance.
+ * filtered on). Qualifiers are returned exactly as written (an alias stays an
+ * alias); see {@link extractResolvedCandidates} for relation-resolved output.
+ * Results are de-duplicated by `table|column`, preserving first appearance.
  */
 export async function extractCandidates(sql: string): Promise<Candidate[]> {
   const statements = await parseStatements(sql);
@@ -90,19 +165,42 @@ export async function extractCandidates(sql: string): Promise<Candidate[]> {
   for (const stmt of statements) {
     const payload = payloadOf(stmt.node);
     if (!payload) continue;
-    for (const clause of CANDIDATE_CLAUSES) {
-      const subtree = payload[clause];
-      if (subtree === undefined) continue;
-      const refs: unknown[] = [];
-      collectColumnRefs(subtree, refs);
-      for (const ref of refs) {
-        const candidate = columnRefToCandidate(ref);
-        if (!candidate) continue;
-        const dedupeKey = `${candidate.table ?? ''}\x00${candidate.column}`;
-        if (seen.has(dedupeKey)) continue;
-        seen.add(dedupeKey);
-        out.push(candidate);
-      }
+    for (const candidate of collectRawCandidates(payload)) {
+      const dedupeKey = `${candidate.table ?? ''}\x00${candidate.column}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      out.push(candidate);
+    }
+  }
+  return out;
+}
+
+/**
+ * Like {@link extractCandidates}, but with every candidate's qualifier resolved
+ * to the real relation an index would live on: a table alias is mapped back to
+ * its `RangeVar` relname, and an unqualified column is attributed to the sole
+ * base relation when the statement has exactly one. Candidates whose qualifier
+ * cannot be resolved to a base relation — a subquery alias, or an unqualified
+ * column with several relations in scope — are dropped, since no correct
+ * `CREATE INDEX` target exists. Every returned candidate carries a defined,
+ * real `table`; results are de-duplicated by resolved `table|column`.
+ */
+export async function extractResolvedCandidates(sql: string): Promise<Candidate[]> {
+  const statements = await parseStatements(sql);
+  const out: Candidate[] = [];
+  const seen = new Set<string>();
+
+  for (const stmt of statements) {
+    const payload = payloadOf(stmt.node);
+    if (!payload) continue;
+    const scope = buildRelationScope(payload);
+    for (const candidate of collectRawCandidates(payload)) {
+      const table = resolveTable(candidate.table, scope);
+      if (table === undefined) continue;
+      const dedupeKey = `${table}\x00${candidate.column}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      out.push({ table, column: candidate.column });
     }
   }
   return out;

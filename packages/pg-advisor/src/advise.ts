@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { NoDatabaseError } from '@terrabase-v2/core';
 import { parseExplain } from './explain.js';
 import type { PlanNode } from './explain.js';
-import { extractCandidates } from './candidates.js';
+import { extractResolvedCandidates } from './candidates.js';
 
 /** Minimal result shape shared by `pg`'s `query()` and any injected fake. */
 export interface QueryResult {
@@ -146,7 +146,7 @@ async function adviseTier2(
   sql: string,
   minImprovement: number,
 ): Promise<Recommendation[]> {
-  const candidates = (await extractCandidates(sql)).filter(
+  const candidates = (await extractResolvedCandidates(sql)).filter(
     (c): c is { table: string; column: string } => c.table !== undefined,
   );
   if (candidates.length === 0) return [];
