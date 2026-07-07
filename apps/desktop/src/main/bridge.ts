@@ -212,7 +212,10 @@ export function activeConnection(): ActiveConnection | null {
 /**
  * Draft SQL from a natural-language intent via the advisory LLM. The draft is
  * ADVISORY — the caller re-runs it through analyze() before proposing/applying.
- * Throws NoLlmError when Ollama is unreachable (the UI degrades gracefully).
+ * Rejects with NoLlmError (Ollama unreachable) or TerrabaseError
+ * (LLM_INVALID_OUTPUT); both carry only static, secret-free messages. Callers
+ * MUST catch to degrade gracefully — the renderer's draft handler shows an
+ * "AI unavailable" state on any rejection.
  * `client` is an injection seam for tests; production uses the lazy default.
  */
 export async function draftSql(
@@ -222,7 +225,7 @@ export async function draftSql(
 ): Promise<DraftResult> {
   const draft = await draftMigration(client, {
     intent,
-    ...(pgVersion !== undefined ? { pgVersion } : {}),
+    pgVersion: pgVersion ?? config.pgVersion,
   });
   return { sql: draft.sql, ...(draft.rationale !== undefined ? { rationale: draft.rationale } : {}) };
 }

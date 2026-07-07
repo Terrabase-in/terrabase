@@ -1,4 +1,4 @@
-import type { SafetyReport, Severity } from '@terrabase-v2/core';
+import type { SafetyReport, Severity, ActivityRecord } from '@terrabase-v2/core';
 
 export type { SafetyReport } from '@terrabase-v2/core';
 export type { ActivityRecord } from '@terrabase-v2/core';
@@ -110,5 +110,5 @@ export interface TerrabaseApi {
   /** Draft SQL from a natural-language intent via the advisory LLM. */
   draft(intent: string, pgVersion?: number): Promise<DraftResult>;
   /** Read recent intelligence-layer activity (newest-first). */
-  listActivity(): Promise<import('@terrabase-v2/core').ActivityRecord[]>;
+  listActivity(): Promise<ActivityRecord[]>;
 }
