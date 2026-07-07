@@ -74,3 +74,28 @@ export function makeConfig(overrides: Partial<TerrabaseConfig> = {}): TerrabaseC
     ...overrides,
   };
 }
+
+/**
+ * Refuse any DSN that is not a throwaway testcontainers target. Makes it
+ * impossible for an apply test to touch the configured/production database.
+ */
+export function ephemeralOnly(dsn: string): string {
+  const configured = process.env['TERRABASE_DATABASE_URL'];
+  if (configured && dsn === configured) {
+    throw new Error('ephemeralOnly: refusing to run apply against TERRABASE_DATABASE_URL');
+  }
+  let url: URL;
+  try {
+    url = new URL(dsn);
+  } catch {
+    throw new Error('ephemeralOnly: unparseable DSN');
+  }
+  const localHosts = new Set(['localhost', '127.0.0.1', '::1']);
+  if (!localHosts.has(url.hostname)) {
+    throw new Error(`ephemeralOnly: non-local host ${url.hostname}`);
+  }
+  if (url.port === '' || url.port === '5432') {
+    throw new Error('ephemeralOnly: refusing default port 5432 (looks non-ephemeral)');
+  }
+  return dsn;
+}
