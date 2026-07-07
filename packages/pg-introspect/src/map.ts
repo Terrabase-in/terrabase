@@ -48,6 +48,13 @@ export interface IndexLike {
   readonly name: string;
   readonly isUnique: boolean;
   readonly columns: readonly NamedLike[];
+  /**
+   * Columns AND non-column expressions in ordinal order, as pg-structure exposes them:
+   * a `Column`-like object per indexed column, a plain string per expression (e.g.
+   * `"lower(email)"`). Preferred over {@link columns}, which drops expressions and would
+   * misreport an expression index as zero-column. Optional so column-only fixtures suffice.
+   */
+  readonly columnsAndExpressions?: readonly (NamedLike | string)[] | undefined;
 }
 
 export interface PrimaryKeyLike {
@@ -137,9 +144,13 @@ function mapColumn(column: ColumnLike): ColumnModel {
 }
 
 function mapIndex(index: IndexLike): IndexModel {
+  // Prefer `columnsAndExpressions` so expression indexes (e.g. `lower(email)`) keep
+  // their expression text rather than collapsing to an empty column list. A column is
+  // an object with a `name`; an expression is the raw SQL string.
+  const parts = index.columnsAndExpressions ?? index.columns;
   return {
     name: index.name,
-    columns: index.columns.map((c) => c.name),
+    columns: parts.map((c) => (typeof c === 'string' ? c : c.name)),
     unique: index.isUnique,
   };
 }

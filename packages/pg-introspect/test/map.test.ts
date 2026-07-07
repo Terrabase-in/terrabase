@@ -209,4 +209,42 @@ describe('mapDb', () => {
   it('maps an empty database to { schemas: [] }', () => {
     expect(mapDb({ schemas: [] })).toEqual({ schemas: [] });
   });
+
+  it('includes expression text for expression indexes (columnsAndExpressions)', () => {
+    // pg-structure excludes non-column expressions from `columns` (leaving []), but
+    // exposes them as strings in `columnsAndExpressions`. Map the latter so an index
+    // on `lower(email)` is not misreported as a zero-column index.
+    const exprDb: DbLike = {
+      schemas: [
+        {
+          name: 'public',
+          tables: [
+            {
+              name: 'account',
+              columns: [col({ name: 'email', type: { name: 'text' } })],
+              primaryKey: undefined,
+              foreignKeys: [],
+              indexes: [
+                {
+                  name: 'account_lower_email_idx',
+                  isUnique: false,
+                  columns: [],
+                  columnsAndExpressions: ['lower(email)'],
+                },
+                {
+                  name: 'account_email_lower_idx',
+                  isUnique: true,
+                  columns: [{ name: 'email' }],
+                  columnsAndExpressions: [{ name: 'email' }, 'lower(email)'],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const indexes = mapDb(exprDb).schemas[0]!.tables[0]!.indexes;
+    expect(indexes[0]!.columns).toEqual(['lower(email)']);
+    expect(indexes[1]!.columns).toEqual(['email', 'lower(email)']);
+  });
 });
