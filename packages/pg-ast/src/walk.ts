@@ -1,4 +1,3 @@
-// packages/pg-ast/src/walk.ts
 export type PathSegment = string | number;
 export type Visitor = (tag: string, payload: unknown, path: PathSegment[]) => void;
 

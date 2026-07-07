@@ -1,4 +1,3 @@
-// packages/pg-ast/src/parse.ts
 import { parse, hasSqlDetails } from 'libpg-query';
 import type { Node, ParseResult } from 'libpg-query';
 import { ParseError } from '@terrabase-v2/core';
@@ -32,7 +31,9 @@ function toParseError(err: unknown, sql: string): ParseError {
  * Parse `sql` (which may contain multiple `;`-separated statements) into one
  * {@link ParsedStatement} per statement via libpg_query's real Postgres parser.
  * Rejects with a {@link ParseError} (never libpg_query's own error type) on
- * invalid SQL or empty input.
+ * truly empty/whitespace-only input. Syntactically-empty-but-non-throwing input
+ * (e.g. a comment-only string) resolves to an empty array instead, since
+ * libpg_query itself does not treat that as an error.
  */
 export async function parseStatements(sql: string): Promise<ParsedStatement[]> {
   // libpg_query's `parse()` is typed as `Promise<any>`; its resolved value is

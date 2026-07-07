@@ -1,4 +1,3 @@
-// packages/pg-ast/test/parse.test.ts
 import { describe, it, expect } from 'vitest';
 import { ParseError } from '@terrabase-v2/core';
 import { parseStatements } from '../src/parse.js';
@@ -38,6 +37,11 @@ describe('parseStatements', () => {
     expect(stmts).toHaveLength(2);
     expect(stmts[1]?.sql).toBe('DROP TABLE foo');
     expect(isDropStmt(stmts[1]?.node)).toBe(true);
+  });
+
+  it('resolves to an empty array for comment-only input', async () => {
+    const stmts = await parseStatements('-- just a comment');
+    expect(stmts).toEqual([]);
   });
 
   it('throws a ParseError with position details on invalid SQL', async () => {

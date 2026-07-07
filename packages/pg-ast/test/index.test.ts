@@ -1,4 +1,3 @@
-// packages/pg-ast/test/index.test.ts
 import { describe, it, expect } from 'vitest';
 import {
   parseStatements,
@@ -40,9 +39,7 @@ describe('pg-ast public API', () => {
     }
 
     const columnNames = findAll(alter, 'ColumnDef');
-    expect(columnNames).toEqual([
-      expect.objectContaining({ colname: 'email' }),
-    ]);
+    expect(columnNames).toEqual([expect.objectContaining({ colname: 'email' })]);
 
     let tagCount = 0;
     walk(stmts[0]?.node, () => {

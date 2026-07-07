@@ -1,4 +1,3 @@
-// packages/pg-ast/src/index.ts
 export type {
   Node,
   DropStmt,
