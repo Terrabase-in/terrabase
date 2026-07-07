@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { NoDatabaseError } from '@terrabase-v2/core';
 import { parseExplain } from './explain.js';
 import type { PlanNode } from './explain.js';
-import { extractCandidates } from './candidates.js';
+import { extractResolvedCandidates } from './candidates.js';
 
 /** Minimal result shape shared by `pg`'s `query()` and any injected fake. */
 export interface QueryResult {
@@ -50,6 +50,12 @@ export interface AdviseOptions {
   minImprovement?: number;
   /** Skip HypoPG simulation and use only catalog (Tier-1) checks. */
   forceTier1?: boolean;
+}
+
+/** Double-quote and escape a raw identifier so it survives verbatim in DDL,
+ * preserving case and tolerating reserved words / embedded quotes. */
+function quoteIdent(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`;
 }
 
 export const HYPOPG_CHECK_SQL = `SELECT 1 AS present FROM pg_extension WHERE extname = 'hypopg'`;
@@ -146,7 +152,7 @@ async function adviseTier2(
   sql: string,
   minImprovement: number,
 ): Promise<Recommendation[]> {
-  const candidates = (await extractCandidates(sql)).filter(
+  const candidates = (await extractResolvedCandidates(sql)).filter(
     (c): c is { table: string; column: string } => c.table !== undefined,
   );
   if (candidates.length === 0) return [];
@@ -155,7 +161,7 @@ async function adviseTier2(
   const recs: Recommendation[] = [];
 
   for (const cand of candidates) {
-    const ddl = `CREATE INDEX ON ${cand.table} (${cand.column})`;
+    const ddl = `CREATE INDEX ON ${quoteIdent(cand.table)} (${quoteIdent(cand.column)})`;
     try {
       await runner(HYPOPG_RESET_SQL);
       const created = await runner(HYPOPG_CREATE_SQL, [ddl]);
@@ -200,15 +206,24 @@ async function adviseTier1(runner: QueryRunner): Promise<Recommendation[]> {
       kind: 'missing-fk-index',
       table: row.table_name,
       columns,
-      ddl: `CREATE INDEX ON ${row.table_name} (${columns.join(', ')})`,
+      // `table_name` is `regclass::text` (already a safe, schema-aware reference);
+      // the column attnames are raw, so quote each of them.
+      ddl: `CREATE INDEX ON ${row.table_name} (${columns.map(quoteIdent).join(', ')})`,
       rationale: `Foreign key "${row.constraint_name}" has no covering index; joins and cascades will seq-scan.`,
       tier: 1,
     });
   }
 
+  // A single index can surface as both a duplicate and an unused index. Dedup
+  // drop recommendations by index name, keeping the first (higher-priority)
+  // rationale — duplicates are collected before unused below.
+  const droppedIndexes = new Set<string>();
+
   const dup = await runner(DUPLICATE_INDEX_SQL);
   for (const raw of dup.rows) {
     const row = DuplicateIndexRow.parse(raw);
+    if (droppedIndexes.has(row.index_name)) continue;
+    droppedIndexes.add(row.index_name);
     recs.push({
       kind: 'drop-duplicate-index',
       table: row.table_name,
@@ -223,6 +238,8 @@ async function adviseTier1(runner: QueryRunner): Promise<Recommendation[]> {
   const unused = await runner(UNUSED_INDEX_SQL);
   for (const raw of unused.rows) {
     const row = UnusedIndexRow.parse(raw);
+    if (droppedIndexes.has(row.index_name)) continue;
+    droppedIndexes.add(row.index_name);
     recs.push({
       kind: 'drop-unused-index',
       table: row.table_name,

@@ -84,7 +84,7 @@ describe('adviseIndex — Tier-2 (HypoPG present)', () => {
     expect(recs[0]?.tier).toBe(2);
     expect(recs[0]?.table).toBe('t1');
     expect(recs[0]?.columns).toEqual(['a']);
-    expect(recs[0]?.ddl).toBe('CREATE INDEX ON t1 (a)');
+    expect(recs[0]?.ddl).toBe('CREATE INDEX ON "t1" ("a")');
     expect(recs[0]?.estimatedCostBefore).toBe(1000);
     expect(recs[0]?.estimatedCostAfter).toBe(10);
   });
@@ -112,13 +112,73 @@ describe('adviseIndex — Tier-2 (HypoPG present)', () => {
     const { runner } = makeRunner({
       hypopg: true,
       explainFor: (ddl) => {
-        if (ddl?.includes('(a)')) return indexScanPlan(500, '<1>btree_t1_a'); // saves 500
-        if (ddl?.includes('(b)')) return indexScanPlan(100, '<1>btree_t1_b'); // saves 900
+        if (ddl?.includes('("a")')) return indexScanPlan(500, '<1>btree_t1_a'); // saves 500
+        if (ddl?.includes('("b")')) return indexScanPlan(100, '<1>btree_t1_b'); // saves 900
         return seqScanPlan(1000);
       },
     });
     const recs = await adviseIndex(runner, twoCol);
     expect(recs.map((r) => r.columns[0])).toEqual(['b', 'a']);
+  });
+});
+
+describe('adviseIndex — Tier-2 relation resolution (F1)', () => {
+  it('recommends an index for an UNQUALIFIED column on the sole base relation', async () => {
+    const { runner } = makeRunner({
+      hypopg: true,
+      explainFor: (ddl) => (ddl ? indexScanPlan(10, '<1>btree_orders') : seqScanPlan(1000)),
+    });
+    const recs = await adviseIndex(runner, 'SELECT * FROM orders WHERE customer_id = 42');
+    expect(recs).toHaveLength(1);
+    expect(recs[0]?.tier).toBe(2);
+    expect(recs[0]?.table).toBe('orders');
+    expect(recs[0]?.columns).toEqual(['customer_id']);
+  });
+
+  it('resolves a table alias to the real relation in the recommendation and DDL', async () => {
+    const { runner } = makeRunner({
+      hypopg: true,
+      explainFor: (ddl) => (ddl ? indexScanPlan(10, '<1>btree_orders') : seqScanPlan(1000)),
+    });
+    const recs = await adviseIndex(runner, 'SELECT * FROM orders o WHERE o.customer_id = 1');
+    expect(recs).toHaveLength(1);
+    expect(recs[0]?.table).toBe('orders');
+    // DDL targets the real relation, never the alias `o`.
+    expect(recs[0]?.ddl).toContain('orders');
+    expect(recs[0]?.ddl).not.toMatch(/\bON o\b/);
+  });
+});
+
+describe('adviseIndex — identifier quoting (F2)', () => {
+  it('quotes a mixed-case column and its table in Tier-2 DDL', async () => {
+    const { runner } = makeRunner({
+      hypopg: true,
+      explainFor: (ddl) => (ddl ? indexScanPlan(10, '<1>btree_x') : seqScanPlan(1000)),
+    });
+    const recs = await adviseIndex(runner, 'SELECT * FROM t WHERE "userId" = 1');
+    expect(recs).toHaveLength(1);
+    expect(recs[0]?.ddl).toBe('CREATE INDEX ON "t" ("userId")');
+  });
+
+  it('quotes a reserved-word column in Tier-2 DDL', async () => {
+    const { runner } = makeRunner({
+      hypopg: true,
+      explainFor: (ddl) => (ddl ? indexScanPlan(10, '<1>btree_x') : seqScanPlan(1000)),
+    });
+    const recs = await adviseIndex(runner, 'SELECT * FROM t WHERE "select" = 1');
+    expect(recs[0]?.ddl).toContain('"select"');
+  });
+
+  it('quotes reserved-word columns in Tier-1 missing-FK DDL', async () => {
+    const { runner } = makeRunner({
+      hypopg: false,
+      tier1: {
+        missingFk: [{ table_name: 'orders', columns: 'select', constraint_name: 'fk' }],
+      },
+    });
+    const recs = await adviseIndex(runner, 'SELECT * FROM orders WHERE orders.id = 1');
+    const fk = recs.find((r) => r.kind === 'missing-fk-index');
+    expect(fk?.ddl).toContain('("select")');
   });
 });
 
@@ -169,7 +229,7 @@ describe('adviseIndex — Tier-1 fallback (no HypoPG)', () => {
     const recs = await adviseIndex(runner, sql);
     const fk = recs.find((r) => r.kind === 'missing-fk-index');
     expect(fk?.columns).toEqual(['order_id', 'product_id']);
-    expect(fk?.ddl).toBe('CREATE INDEX ON line_items (order_id, product_id)');
+    expect(fk?.ddl).toBe('CREATE INDEX ON line_items ("order_id", "product_id")');
   });
 
   it('drop recommendations carry the existing index name and a DROP INDEX ddl', async () => {
@@ -181,6 +241,21 @@ describe('adviseIndex — Tier-1 fallback (no HypoPG)', () => {
     const drop = recs.find((r) => r.kind === 'drop-unused-index');
     expect(drop?.index).toBe('orders_stale_idx');
     expect(drop?.ddl).toBe('DROP INDEX orders_stale_idx');
+  });
+
+  it('dedups an index that is both duplicate and unused into one drop rec', async () => {
+    const { runner } = makeRunner({
+      hypopg: false,
+      tier1: {
+        duplicate: [{ table_name: 'orders', index_name: 'shared_idx', duplicate_of: 'orig' }],
+        unused: [{ table_name: 'orders', index_name: 'shared_idx', index_scans: 0 }],
+      },
+    });
+    const recs = await adviseIndex(runner, sql);
+    const drops = recs.filter((r) => r.index === 'shared_idx');
+    expect(drops).toHaveLength(1);
+    // Higher-priority rationale wins: duplicate is emitted before unused.
+    expect(drops[0]?.kind).toBe('drop-duplicate-index');
   });
 
   it('honours forceTier1 even when HypoPG is present', async () => {

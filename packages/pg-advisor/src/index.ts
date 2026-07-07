@@ -6,7 +6,7 @@ export {
   type AnalyzeOptions,
 } from './plan-heuristics.js';
 
-export { extractCandidates, type Candidate } from './candidates.js';
+export { extractCandidates, extractResolvedCandidates, type Candidate } from './candidates.js';
 
 export {
   adviseIndex,

@@ -19,6 +19,10 @@ export interface AnalyzeOptions {
   /** Estimate/actual row ratio (either direction) at or above which a
    * mis-estimate is flagged. Default 10. */
   misestimateRatio?: number;
+  /** Absolute row floor: a mis-estimate is only flagged when the larger of
+   * planned/actual reaches this many rows, so a high ratio over a handful of
+   * rows (planned 1 / actual 12) is treated as noise, not signal. Default 100. */
+  misestimateMinRows?: number;
   /** A Nested Loop with at least this `Total Cost` is flagged. Default 100000. */
   nestedLoopCostThreshold?: number;
 }
@@ -26,6 +30,7 @@ export interface AnalyzeOptions {
 const DEFAULTS: Required<AnalyzeOptions> = {
   seqScanRowThreshold: 10_000,
   misestimateRatio: 10,
+  misestimateMinRows: 100,
   nestedLoopCostThreshold: 100_000,
 };
 
@@ -55,7 +60,7 @@ function checkNode(node: PlanNode, opts: Required<AnalyzeOptions>, out: PlanProb
     const planned = node['Plan Rows'];
     const hi = Math.max(planned, actual);
     const lo = Math.max(1, Math.min(planned, actual));
-    if (hi / lo >= opts.misestimateRatio) {
+    if (hi >= opts.misestimateMinRows && hi / lo >= opts.misestimateRatio) {
       out.push({
         nodeType: type,
         ...(relation !== undefined ? { relation } : {}),

@@ -59,6 +59,28 @@ describe('analyzePlan', () => {
     expect(analyzePlan(tree)).toEqual([]);
   });
 
+  it('does not flag a high-ratio mis-estimate below the absolute row floor', () => {
+    // ratio 12 >= 10, but the larger side (12 rows) is tiny — noise, not signal.
+    const tree = node({
+      'Node Type': 'Index Scan',
+      'Plan Rows': 1,
+      'Actual Rows': 12,
+    });
+    expect(analyzePlan(tree)).toEqual([]);
+  });
+
+  it('flags a high-ratio mis-estimate once the absolute row floor is met', () => {
+    const tree = node({
+      'Node Type': 'Index Scan',
+      'Relation Name': 'events',
+      'Plan Rows': 100,
+      'Actual Rows': 5000,
+    });
+    const problems = analyzePlan(tree);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]?.message).toMatch(/estimat/i);
+  });
+
   it('does not flag a mis-estimate when Actual Rows is absent (plain EXPLAIN)', () => {
     const tree = node({ 'Node Type': 'Index Scan', 'Plan Rows': 1 });
     expect(analyzePlan(tree)).toEqual([]);
