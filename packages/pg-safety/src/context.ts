@@ -78,6 +78,11 @@ export function transactionKind(node: Node): string | undefined {
   return 'TransactionStmt' in node ? node.TransactionStmt.kind : undefined;
 }
 
+/** The GUC name of a `SET` statement (e.g. `lock_timeout`), if the node is one. */
+export function variableSetName(node: Node): string | undefined {
+  return 'VariableSetStmt' in node ? node.VariableSetStmt.name : undefined;
+}
+
 /** The `AlterTableCmd` payloads of an `ALTER TABLE` node (empty for other nodes). */
 export function alterCmds(node: Node): AlterTableCmd[] {
   if (!isAlterTableStmt(node)) return [];
