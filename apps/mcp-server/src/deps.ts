@@ -1,4 +1,5 @@
 import type { TerrabaseConfig } from '@terrabase-v2/core';
+import type { ActivityRecord } from '@terrabase-v2/core';
 import type { SqlExecutor } from '@terrabase-v2/pg-migrate';
 import type { QueryRunner } from '@terrabase-v2/pg-advisor';
 import type { LlmClient } from '@terrabase-v2/llm';
@@ -23,4 +24,8 @@ export interface ToolDeps {
   runner?: QueryRunner | undefined;
   /** Advisory LLM for `propose_migration` with an `intent`. */
   llm?: LlmClient | undefined;
+  /** Sink for intelligence-layer activity records. Default: appendActivity. */
+  activity?: ((record: ActivityRecord) => void | Promise<void>) | undefined;
+  /** Injectable clock so tool tests are deterministic. Default: Date-based ISO. */
+  now?: (() => string) | undefined;
 }
