@@ -52,8 +52,16 @@ const ApplyArgsSchema = z.object({
   approvalToken: z.string().optional(),
   expectedToken: z.string().optional(),
   approvedBy: z.string().optional(),
-  lockTimeoutMs: z.number().int().nonnegative(),
-  statementTimeoutMs: z.number().int().nonnegative(),
+  // Must be positive: Postgres treats `SET LOCAL ... = '0ms'` as "no limit", so a
+  // 0 (or negative) value would silently DISABLE the safety timeout, not tighten it.
+  lockTimeoutMs: z
+    .number()
+    .int()
+    .positive({ error: 'lockTimeoutMs must be a positive integer of milliseconds (0 disables the timeout in Postgres).' }),
+  statementTimeoutMs: z
+    .number()
+    .int()
+    .positive({ error: 'statementTimeoutMs must be a positive integer of milliseconds (0 disables the timeout in Postgres).' }),
   readOnly: z.boolean(),
 });
 

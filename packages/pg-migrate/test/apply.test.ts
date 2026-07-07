@@ -192,6 +192,27 @@ describe('applyMigration — statement failure', () => {
       expect(applyErr.sqlState).toBe('08006');
     }
   });
+
+});
+
+describe('applyMigration — timeout validation (F5)', () => {
+  it('rejects lockTimeoutMs = 0 (0 disables the timeout in Postgres) before any query', async () => {
+    const exec = new RecordingExecutor();
+    await expect(applyMigration(exec, args({ lockTimeoutMs: 0 }))).rejects.toThrow(/positive/i);
+    expect(exec.calls).toHaveLength(0);
+  });
+
+  it('rejects statementTimeoutMs = 0 before any query', async () => {
+    const exec = new RecordingExecutor();
+    await expect(applyMigration(exec, args({ statementTimeoutMs: 0 }))).rejects.toThrow(/positive/i);
+    expect(exec.calls).toHaveLength(0);
+  });
+
+  it('rejects a negative timeout', async () => {
+    const exec = new RecordingExecutor();
+    await expect(applyMigration(exec, args({ lockTimeoutMs: -1 }))).rejects.toThrow();
+    expect(exec.calls).toHaveLength(0);
+  });
 });
 
 describe('applyMigration — empty migration', () => {
