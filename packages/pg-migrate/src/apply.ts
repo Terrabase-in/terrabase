@@ -93,7 +93,7 @@ export async function applyMigration(
     ...(args.approvalToken !== undefined ? { approvalToken: args.approvalToken } : {}),
   });
 
-  const statements = splitStatements(args.sql);
+  const statements = await splitStatements(args.sql);
   if (statements.length === 0) {
     throw new TerrabaseError(
       'VALIDATION_ERROR',
