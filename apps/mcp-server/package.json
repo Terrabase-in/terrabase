@@ -1,0 +1,31 @@
+{
+  "name": "@terrabase-v2/mcp-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "terrabase-mcp": "./dist/index.js"
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsup",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.29.0",
+    "@terrabase-v2/core": "workspace:*",
+    "@terrabase-v2/llm": "workspace:*",
+    "@terrabase-v2/pg-advisor": "workspace:*",
+    "@terrabase-v2/pg-introspect": "workspace:*",
+    "@terrabase-v2/pg-migrate": "workspace:*",
+    "@terrabase-v2/pg-safety": "workspace:*",
+    "pg": "^8.13.1",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.11.10"
+  }
+}
