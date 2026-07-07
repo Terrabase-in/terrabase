@@ -48,6 +48,13 @@ export interface IndexLike {
   readonly name: string;
   readonly isUnique: boolean;
   readonly columns: readonly NamedLike[];
+  /**
+   * Columns AND non-column expressions in ordinal order, as pg-structure exposes them:
+   * a `Column`-like object per indexed column, a plain string per expression (e.g.
+   * `"lower(email)"`). Preferred over {@link columns}, which drops expressions and would
+   * misreport an expression index as zero-column. Optional so column-only fixtures suffice.
+   */
+  readonly columnsAndExpressions?: readonly (NamedLike | string)[] | undefined;
 }
 
 export interface PrimaryKeyLike {
@@ -89,9 +96,22 @@ export interface MapOptions {
 }
 
 /**
+ * The two canonical suffixes pg-structure embeds in a temporal type's `name`.
+ * The fractional-seconds precision belongs BEFORE the suffix, not at the end.
+ */
+const TIME_ZONE_SUFFIXES = [' without time zone', ' with time zone'] as const;
+
+/**
  * Render a column's full SQL type string from its pg-structure parts, e.g.
  * `character varying(255)`, `numeric(6,2)`, `text[]`. Length and precision are
  * mutually exclusive in Postgres, so at most one parenthesised modifier is emitted.
+ *
+ * Temporal types (`timestamp`/`time` `with`/`without time zone`) carry their
+ * fractional-seconds precision in `column.precision`, but pg-structure reports the
+ * canonical name with the zone suffix already attached. The precision modifier must
+ * sit right after the base word — `timestamp(3) with time zone`, not the invalid
+ * `timestamp with time zone(3)`. `interval`/plain `timestamp`/`time` have no suffix,
+ * so appending the modifier at the end (as for `numeric`) is already correct.
  */
 export function formatColumnType(column: ColumnLike): string {
   let modifier = '';
@@ -103,7 +123,15 @@ export function formatColumnType(column: ColumnLike): string {
         ? `(${column.precision},${column.scale})`
         : `(${column.precision})`;
   }
-  return `${column.type.name}${modifier}${'[]'.repeat(Math.max(0, column.arrayDimension))}`;
+  const arraySuffix = '[]'.repeat(Math.max(0, column.arrayDimension));
+  const name = column.type.name;
+  for (const zone of TIME_ZONE_SUFFIXES) {
+    if (name.endsWith(zone)) {
+      const base = name.slice(0, name.length - zone.length);
+      return `${base}${modifier}${zone}${arraySuffix}`;
+    }
+  }
+  return `${name}${modifier}${arraySuffix}`;
 }
 
 function mapColumn(column: ColumnLike): ColumnModel {
@@ -116,9 +144,13 @@ function mapColumn(column: ColumnLike): ColumnModel {
 }
 
 function mapIndex(index: IndexLike): IndexModel {
+  // Prefer `columnsAndExpressions` so expression indexes (e.g. `lower(email)`) keep
+  // their expression text rather than collapsing to an empty column list. A column is
+  // an object with a `name`; an expression is the raw SQL string.
+  const parts = index.columnsAndExpressions ?? index.columns;
   return {
     name: index.name,
-    columns: index.columns.map((c) => c.name),
+    columns: parts.map((c) => (typeof c === 'string' ? c : c.name)),
     unique: index.isUnique,
   };
 }

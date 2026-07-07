@@ -97,6 +97,53 @@ describe('formatColumnType', () => {
       'text[][]',
     );
   });
+
+  it('places precision before the "with time zone" suffix (timestamptz)', () => {
+    expect(
+      formatColumnType(
+        col({ name: 'x', type: { name: 'timestamp with time zone' }, precision: 3 }),
+      ),
+    ).toBe('timestamp(3) with time zone');
+  });
+
+  it('places precision before the "without time zone" suffix (timestamp)', () => {
+    expect(
+      formatColumnType(
+        col({ name: 'x', type: { name: 'timestamp without time zone' }, precision: 0 }),
+      ),
+    ).toBe('timestamp(0) without time zone');
+  });
+
+  it('places precision before the suffix for "time with time zone" (timetz)', () => {
+    expect(
+      formatColumnType(col({ name: 'x', type: { name: 'time with time zone' }, precision: 3 })),
+    ).toBe('time(3) with time zone');
+  });
+
+  it('appends precision directly for interval', () => {
+    expect(formatColumnType(col({ name: 'x', type: { name: 'interval' }, precision: 3 }))).toBe(
+      'interval(3)',
+    );
+  });
+
+  it('leaves a temporal type without precision unchanged', () => {
+    expect(
+      formatColumnType(col({ name: 'x', type: { name: 'timestamp with time zone' } })),
+    ).toBe('timestamp with time zone');
+  });
+
+  it('places precision before the suffix even with an array dimension', () => {
+    expect(
+      formatColumnType(
+        col({
+          name: 'x',
+          type: { name: 'timestamp with time zone' },
+          precision: 3,
+          arrayDimension: 1,
+        }),
+      ),
+    ).toBe('timestamp(3) with time zone[]');
+  });
 });
 
 describe('mapDb', () => {
@@ -161,5 +208,43 @@ describe('mapDb', () => {
 
   it('maps an empty database to { schemas: [] }', () => {
     expect(mapDb({ schemas: [] })).toEqual({ schemas: [] });
+  });
+
+  it('includes expression text for expression indexes (columnsAndExpressions)', () => {
+    // pg-structure excludes non-column expressions from `columns` (leaving []), but
+    // exposes them as strings in `columnsAndExpressions`. Map the latter so an index
+    // on `lower(email)` is not misreported as a zero-column index.
+    const exprDb: DbLike = {
+      schemas: [
+        {
+          name: 'public',
+          tables: [
+            {
+              name: 'account',
+              columns: [col({ name: 'email', type: { name: 'text' } })],
+              primaryKey: undefined,
+              foreignKeys: [],
+              indexes: [
+                {
+                  name: 'account_lower_email_idx',
+                  isUnique: false,
+                  columns: [],
+                  columnsAndExpressions: ['lower(email)'],
+                },
+                {
+                  name: 'account_email_lower_idx',
+                  isUnique: true,
+                  columns: [{ name: 'email' }],
+                  columnsAndExpressions: [{ name: 'email' }, 'lower(email)'],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const indexes = mapDb(exprDb).schemas[0]!.tables[0]!.indexes;
+    expect(indexes[0]!.columns).toEqual(['lower(email)']);
+    expect(indexes[1]!.columns).toEqual(['email', 'lower(email)']);
   });
 });
