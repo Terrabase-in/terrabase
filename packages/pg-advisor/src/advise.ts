@@ -52,6 +52,12 @@ export interface AdviseOptions {
   forceTier1?: boolean;
 }
 
+/** Double-quote and escape a raw identifier so it survives verbatim in DDL,
+ * preserving case and tolerating reserved words / embedded quotes. */
+function quoteIdent(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`;
+}
+
 export const HYPOPG_CHECK_SQL = `SELECT 1 AS present FROM pg_extension WHERE extname = 'hypopg'`;
 const HYPOPG_RESET_SQL = `SELECT hypopg_reset()`;
 const HYPOPG_CREATE_SQL = `SELECT indexname FROM hypopg_create_index($1)`;
@@ -155,7 +161,7 @@ async function adviseTier2(
   const recs: Recommendation[] = [];
 
   for (const cand of candidates) {
-    const ddl = `CREATE INDEX ON ${cand.table} (${cand.column})`;
+    const ddl = `CREATE INDEX ON ${quoteIdent(cand.table)} (${quoteIdent(cand.column)})`;
     try {
       await runner(HYPOPG_RESET_SQL);
       const created = await runner(HYPOPG_CREATE_SQL, [ddl]);
@@ -200,7 +206,9 @@ async function adviseTier1(runner: QueryRunner): Promise<Recommendation[]> {
       kind: 'missing-fk-index',
       table: row.table_name,
       columns,
-      ddl: `CREATE INDEX ON ${row.table_name} (${columns.join(', ')})`,
+      // `table_name` is `regclass::text` (already a safe, schema-aware reference);
+      // the column attnames are raw, so quote each of them.
+      ddl: `CREATE INDEX ON ${row.table_name} (${columns.map(quoteIdent).join(', ')})`,
       rationale: `Foreign key "${row.constraint_name}" has no covering index; joins and cascades will seq-scan.`,
       tier: 1,
     });
