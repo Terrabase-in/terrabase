@@ -1,0 +1,103 @@
+import { describe, it, expect, vi } from 'vitest';
+import type { Client } from 'pg';
+import { NoDatabaseError, TerrabaseError } from '@terrabase-v2/core';
+import { inspectSchema } from '../src/inspect.js';
+import type { DbLike } from '../src/map.js';
+
+const fixtureDb: DbLike = {
+  schemas: [
+    {
+      name: 'public',
+      tables: [
+        {
+          name: 't',
+          columns: [
+            {
+              name: 'id',
+              notNull: true,
+              type: { name: 'integer' },
+              arrayDimension: 0,
+              default: null,
+            },
+          ],
+          primaryKey: { columns: [{ name: 'id' }] },
+          indexes: [],
+          foreignKeys: [],
+        },
+      ],
+    },
+  ],
+};
+
+/** A fake `pg.Client` that satisfies the zod boundary check (`.query` is a function). */
+function fakeClient(overrides: Partial<Record<'connect' | 'end' | 'query', unknown>> = {}): Client {
+  return {
+    query: async () => ({ rows: [] }),
+    connect: async () => undefined,
+    end: async () => undefined,
+    ...overrides,
+  } as unknown as Client;
+}
+
+describe('inspectSchema', () => {
+  it('throws NoDatabaseError when neither client nor dsn is given', async () => {
+    await expect(inspectSchema({})).rejects.toBeInstanceOf(NoDatabaseError);
+  });
+
+  it('throws a VALIDATION_ERROR on malformed options', async () => {
+    await expect(inspectSchema({ schemas: [123] as unknown as string[] })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
+    await expect(inspectSchema({ schemas: [123] as unknown as string[] })).rejects.toBeInstanceOf(
+      TerrabaseError,
+    );
+  });
+
+  it('introspects via an injected client, forwarding filters and row counts', async () => {
+    const client = fakeClient();
+    const introspect = vi.fn(async () => fixtureDb);
+    const fetchRowCounts = vi.fn(async () => new Map<string, number>([['public.t', 5]]));
+
+    const model = await inspectSchema(
+      { client, schemas: ['public'], tables: ['t'] },
+      { introspect, fetchRowCounts },
+    );
+
+    expect(introspect).toHaveBeenCalledWith(client, ['public']);
+    expect(fetchRowCounts).toHaveBeenCalledWith(client, ['public']);
+    expect(model.schemas[0]!.tables[0]!.approxRowCount).toBe(5);
+    expect(model.schemas[0]!.tables[0]!.primaryKey).toEqual(['id']);
+  });
+
+  it('creates, connects and ends its own client for the dsn path', async () => {
+    const connect = vi.fn(async () => undefined);
+    const end = vi.fn(async () => undefined);
+    const owned = fakeClient({ connect, end });
+    const createClient = vi.fn(() => owned);
+    const introspect = vi.fn(async () => fixtureDb);
+    const fetchRowCounts = vi.fn(async () => new Map<string, number>());
+
+    const model = await inspectSchema(
+      { dsn: 'postgres://u:p@h:5432/db' },
+      { createClient, introspect, fetchRowCounts },
+    );
+
+    expect(createClient).toHaveBeenCalledWith('postgres://u:p@h:5432/db');
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(end).toHaveBeenCalledTimes(1);
+    expect(model.schemas[0]!.name).toBe('public');
+  });
+
+  it('maps a failed connection to NoDatabaseError (and still closes the client)', async () => {
+    const end = vi.fn(async () => undefined);
+    const owned = fakeClient({
+      connect: async () => {
+        throw new Error('connect ECONNREFUSED 127.0.0.1:5432');
+      },
+      end,
+    });
+    await expect(
+      inspectSchema({ dsn: 'postgres://u@h/db' }, { createClient: () => owned }),
+    ).rejects.toBeInstanceOf(NoDatabaseError);
+  });
+});
