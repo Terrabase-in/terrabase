@@ -41,6 +41,9 @@ importers:
       '@terrabase-v2/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@terrabase-v2/llm':
+        specifier: workspace:*
+        version: link:../../packages/llm
       '@terrabase-v2/pg-advisor':
         specifier: workspace:*
         version: link:../../packages/pg-advisor
