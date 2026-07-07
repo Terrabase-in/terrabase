@@ -90,7 +90,9 @@ export function createLlmClient(opts: { chat: ChatFn; model: string }): LlmClien
   return {
     async generateStructured<T>(schema: z.ZodType<T>, args: GenerateStructuredArgs): Promise<T> {
       const format = zodToJsonSchema(schema);
-      const maxRetries = args.maxRetries ?? DEFAULT_MAX_RETRIES;
+      // Clamp: a negative maxRetries must never mean "run zero attempts and fail
+      // closed without ever calling the model" — at minimum we make one attempt.
+      const maxRetries = Math.max(0, args.maxRetries ?? DEFAULT_MAX_RETRIES);
 
       const messages: ChatMessage[] = [];
       if (args.system !== undefined) messages.push({ role: 'system', content: args.system });
@@ -99,7 +101,20 @@ export function createLlmClient(opts: { chat: ChatFn; model: string }): LlmClien
       let lastFeedback = '';
       for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
         const res = await chat({ model, messages, format, options: { temperature: 0 } });
-        const content = res.message.content;
+        // Guard the transport contract: a malformed response (no `message`, or a
+        // non-string `content`) is treated as a parse failure that feeds the
+        // retry loop — never a raw TypeError the caller can't classify.
+        const content = res?.message?.content;
+        if (typeof content !== 'string') {
+          lastFeedback =
+            'The transport returned a malformed response with no `message.content` string.';
+          messages.push({
+            role: 'user',
+            content:
+              'Your previous reply was missing or malformed. Respond with ONLY a single JSON object matching the schema — no prose, no markdown fences.',
+          });
+          continue;
+        }
         const outcome = tryParse(schema, content);
         if (outcome.ok) return outcome.value;
 
