@@ -1,4 +1,4 @@
-import { loadConfig, redactDsn, TerrabaseError } from '@terrabase-v2/core';
+import { loadConfig, redactDsn, TerrabaseError, appendActivity } from '@terrabase-v2/core';
 import { initLedger } from '@terrabase-v2/pg-migrate';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { buildServer } from './server.js';
@@ -36,6 +36,8 @@ async function main(): Promise<void> {
     config,
     proposals,
     llm,
+    activity: (record) => appendActivity(record),
+    now: () => new Date().toISOString(),
     ...(db ? { executor: db.executor, runner: db.runner } : {}),
   });
 
