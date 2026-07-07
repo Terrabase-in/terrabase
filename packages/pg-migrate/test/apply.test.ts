@@ -96,6 +96,36 @@ describe('applyMigration — refusals leave no trace', () => {
     expect(row.status).toBe('applied');
     expect(exec.texts).toContain('COMMIT');
   });
+
+  it('threads expectedToken: a forced block with a matching token applies (F3)', async () => {
+    const exec = new RecordingExecutor();
+    const row = await applyMigration(
+      exec,
+      args({
+        report: makeReport('block'),
+        force: true,
+        approvalToken: 'proposal-42-token',
+        expectedToken: 'proposal-42-token',
+      }),
+    );
+    expect(row.status).toBe('applied');
+  });
+
+  it('threads expectedToken: a forced block with a non-matching token is refused, no queries (F3)', async () => {
+    const exec = new RecordingExecutor();
+    await expect(
+      applyMigration(
+        exec,
+        args({
+          report: makeReport('block'),
+          force: true,
+          approvalToken: 'a-token-for-another-proposal',
+          expectedToken: 'proposal-42-token',
+        }),
+      ),
+    ).rejects.toMatchObject({ code: 'APPROVAL_REQUIRED' });
+    expect(exec.calls).toHaveLength(0);
+  });
 });
 
 describe('applyMigration — statement failure', () => {

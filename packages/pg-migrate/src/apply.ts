@@ -26,6 +26,13 @@ export interface ApplyMigrationArgs {
   force: boolean;
   /** Approval token proving explicit sign-off. */
   approvalToken?: string;
+  /**
+   * The token this proposal expects. When set, `approvalToken` must equal it
+   * (not just be present), binding the approval to this proposal so a token
+   * issued for another proposal cannot be replayed. The orchestrator SHOULD
+   * pass a per-proposal token.
+   */
+  expectedToken?: string;
   /** Who approved, recorded on the ledger row. */
   approvedBy?: string;
   /** `SET LOCAL lock_timeout` for the apply transaction, in milliseconds. */
@@ -43,6 +50,7 @@ const ApplyArgsSchema = z.object({
   report: SafetyReportSchema,
   force: z.boolean(),
   approvalToken: z.string().optional(),
+  expectedToken: z.string().optional(),
   approvedBy: z.string().optional(),
   lockTimeoutMs: z.number().int().nonnegative(),
   statementTimeoutMs: z.number().int().nonnegative(),
@@ -91,6 +99,7 @@ export async function applyMigration(
     force: args.force,
     readOnly: args.readOnly,
     ...(args.approvalToken !== undefined ? { approvalToken: args.approvalToken } : {}),
+    ...(args.expectedToken !== undefined ? { expectedToken: args.expectedToken } : {}),
   });
 
   const statements = await splitStatements(args.sql);
