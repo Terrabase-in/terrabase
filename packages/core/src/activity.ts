@@ -58,6 +58,7 @@ function redactRecord(r: ActivityRecord): ActivityRecord {
     ...r,
     ...(r.intent !== undefined ? { intent: redactDsn(r.intent) } : {}),
     summary: redactDsn(r.summary),
+    bestPractices: r.bestPractices.map(redactDsn),
     changes: { ...r.changes, sql: redactDsn(r.changes.sql) },
   };
 }

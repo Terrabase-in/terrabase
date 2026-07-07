@@ -51,13 +51,14 @@ describe('activity log', () => {
     expect(recs.map((r) => r.id)).toEqual(['ok']);
   });
 
-  it('redacts DSN passwords in sql/summary/intent before writing', async () => {
+  it('redacts DSN passwords in sql/summary/intent/bestPractices before writing', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'tb-act-'));
     const path = join(dir, 'activity.jsonl');
     await appendActivity(
       record({
         intent: 'connect postgres://u:secret@h:5432/db',
         summary: 'uses postgres://u:secret@h:5432/db',
+        bestPractices: ['note postgres://u:secret@h:5432/db'],
         changes: { sql: "CREATE ROLE r; -- postgres://u:secret@h:5432/db", diagnostics: [] },
       }),
       { path },
