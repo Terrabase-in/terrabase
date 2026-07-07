@@ -29,18 +29,42 @@ const CONNECTION_CODES = new Set([
  */
 function isConnectionError(err: unknown, depth = 0): boolean {
   if (depth > 5 || err === null || typeof err !== 'object') return false;
-  const e = err as { code?: unknown; message?: unknown; cause?: unknown; errors?: unknown };
+  const e = err as {
+    code?: unknown;
+    message?: unknown;
+    cause?: unknown;
+    errors?: unknown;
+    status_code?: unknown;
+    status?: unknown;
+    statusCode?: unknown;
+  };
+
+  // A numeric HTTP status is proof the host answered — a response came back, so
+  // this is an API error, never a connection failure. (ollama's `ResponseError`
+  // carries `status_code`.) Short-circuit before any message heuristic so a real
+  // API error is not masked as `NoLlmError`.
+  if (
+    typeof e.status_code === 'number' ||
+    typeof e.status === 'number' ||
+    typeof e.statusCode === 'number'
+  ) {
+    return false;
+  }
 
   if (typeof e.code === 'string' && CONNECTION_CODES.has(e.code)) return true;
 
   if (typeof e.message === 'string') {
     const m = e.message.toLowerCase();
+    // Anchored undici/socket phrases only. A bare 'network' matcher is too broad
+    // (it hits real payloads like `column "network" does not exist`), so it is
+    // deliberately excluded.
     if (
       m.includes('fetch failed') ||
       m.includes('failed to fetch') ||
       m.includes('econnrefused') ||
-      m.includes('other side closed') ||
-      m.includes('network')
+      m.includes('econnreset') ||
+      m.includes('enotfound') ||
+      m.includes('other side closed')
     ) {
       return true;
     }

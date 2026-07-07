@@ -69,6 +69,60 @@ describe('createLlmClient.generateStructured', () => {
     expect(thirdMsgs.some((m) => m.role === 'assistant')).toBe(true);
   });
 
+  it('clamps a negative maxRetries to a single attempt (F2)', async () => {
+    const { chat, requests } = scriptedChat([JSON.stringify({ answer: 'ok', count: 5 })]);
+    const client = createLlmClient({ chat, model: 'm' });
+
+    const result = await client.generateStructured(Schema, { prompt: 'p', maxRetries: -1 });
+
+    // A negative maxRetries must still make exactly one chat call and return the
+    // valid output — not silently run zero attempts and throw.
+    expect(result).toEqual({ answer: 'ok', count: 5 });
+    expect(requests).toHaveLength(1);
+  });
+
+  it('carries format + temperature 0 on RETRY calls too, not just the first (F4)', async () => {
+    const { chat, requests } = scriptedChat([
+      'not json',
+      JSON.stringify({ answer: 'ok' }), // missing count -> schema error
+      JSON.stringify({ answer: 'ok', count: 7 }),
+    ]);
+    const client = createLlmClient({ chat, model: 'm' });
+
+    const result = await client.generateStructured(Schema, { prompt: 'p', maxRetries: 2 });
+
+    expect(result).toEqual({ answer: 'ok', count: 7 });
+    expect(requests).toHaveLength(3);
+    // EVERY request in the retry sequence must constrain the model identically.
+    for (const req of requests) {
+      expect(req.format).toBeDefined();
+      expect(req.options?.temperature).toBe(0);
+    }
+  });
+
+  it('maps a malformed transport response (no message) to LLM_INVALID_OUTPUT, not a bare TypeError (F3)', async () => {
+    // A transport that returns an object with no `message` must feed the retry
+    // loop and ultimately throw a classified TerrabaseError, never a raw
+    // TypeError from reading `res.message.content`.
+    const requests: ChatFnRequest[] = [];
+    const chat: ChatFn = (req) => {
+      requests.push(req);
+      return Promise.resolve({} as unknown as { message: { content: string } });
+    };
+    const client = createLlmClient({ chat, model: 'm' });
+
+    const err = await client
+      .generateStructured(Schema, { prompt: 'p', maxRetries: 1 })
+      .then(() => null)
+      .catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(TerrabaseError);
+    expect((err as TerrabaseError).code).toBe('LLM_INVALID_OUTPUT');
+    // 1 initial + 1 retry — the malformed response fed the loop rather than
+    // aborting it with an unclassified throw.
+    expect(requests).toHaveLength(2);
+  });
+
   it('throws TerrabaseError LLM_INVALID_OUTPUT after exhausting retries', async () => {
     const { chat, requests } = scriptedChat(['still not json']);
     const client = createLlmClient({ chat, model: 'm' });

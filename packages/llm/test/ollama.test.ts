@@ -45,6 +45,52 @@ describe('ollamaChat', () => {
     );
   });
 
+  it('does NOT treat a real API error whose message merely contains "network" as NoLlmError', async () => {
+    // A genuine DB/API error surfaced by Ollama — the word "network" appears in
+    // the payload but the host clearly responded. Must propagate, not be masked.
+    const apiError = new Error('column "network" does not exist');
+    const client: OllamaLike = {
+      chat() {
+        return Promise.reject(apiError);
+      },
+    };
+    const chat = ollamaChat({ host: 'http://127.0.0.1:11434' }, { client });
+    await expect(chat({ model: 'm', messages: [{ role: 'user', content: 'hi' }] })).rejects.toBe(
+      apiError,
+    );
+  });
+
+  it('does NOT treat an error carrying a numeric status_code as NoLlmError (a response came back)', async () => {
+    // ollama's ResponseError carries `status_code` — proof the host answered.
+    // Even a message that would otherwise match a connection phrase must not be
+    // reclassified as a connection failure.
+    const responseError = Object.assign(new Error('fetch failed'), { status_code: 404 });
+    const client: OllamaLike = {
+      chat() {
+        return Promise.reject(responseError);
+      },
+    };
+    const chat = ollamaChat({ host: 'http://127.0.0.1:11434' }, { client });
+    await expect(chat({ model: 'm', messages: [{ role: 'user', content: 'hi' }] })).rejects.toBe(
+      responseError,
+    );
+  });
+
+  it('maps a pure ECONNREFUSED-shaped error (no status) to NoLlmError', async () => {
+    const connErr = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:11434'), {
+      code: 'ECONNREFUSED',
+    });
+    const client: OllamaLike = {
+      chat() {
+        return Promise.reject(connErr);
+      },
+    };
+    const chat = ollamaChat({ host: 'http://127.0.0.1:11434' }, { client });
+    await expect(
+      chat({ model: 'm', messages: [{ role: 'user', content: 'hi' }] }),
+    ).rejects.toBeInstanceOf(NoLlmError);
+  });
+
   it('forwards a successful response and passes format + options through', async () => {
     let seen: unknown;
     const client: OllamaLike = {
