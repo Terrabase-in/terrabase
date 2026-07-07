@@ -120,6 +120,7 @@ export async function applyMigration(
     approvedBy: args.approvedBy ?? null,
   };
 
+  let appliedRow: LedgerRow;
   try {
     await exec.query('BEGIN');
     await exec.query(`SET LOCAL lock_timeout = '${args.lockTimeoutMs}ms'`);
@@ -127,20 +128,26 @@ export async function applyMigration(
     for (const stmt of statements) {
       await exec.query(stmt);
     }
+    // Write the `applied` audit row INSIDE the transaction so the migration and
+    // its ledger row commit atomically — a crash between COMMIT and a
+    // post-commit insert would otherwise apply the migration with no audit row.
+    appliedRow = await insertLedgerRow(exec, {
+      ...base,
+      status: 'applied',
+      appliedAt: new Date(),
+      error: null,
+    });
     await exec.query('COMMIT');
   } catch (err) {
     await rollbackQuietly(exec);
     const message = redactDsn(err instanceof Error ? err.message : String(err));
+    // The `failed` row is written OUTSIDE the transaction: the aborted txn can't
+    // commit anything, so it goes in a fresh implicit transaction after ROLLBACK.
     await recordFailureQuietly(exec, { ...base, status: 'failed', appliedAt: null, error: message });
     throw new MigrationApplyError(message, sqlStateOf(err));
   }
 
-  return insertLedgerRow(exec, {
-    ...base,
-    status: 'applied',
-    appliedAt: new Date(),
-    error: null,
-  });
+  return appliedRow;
 }
 
 async function rollbackQuietly(exec: SqlExecutor): Promise<void> {

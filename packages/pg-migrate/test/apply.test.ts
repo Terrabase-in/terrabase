@@ -23,23 +23,25 @@ function args(overrides: Partial<ApplyMigrationArgs> = {}): ApplyMigrationArgs {
 }
 
 describe('applyMigration — happy path', () => {
-  it('runs the exact transactional sequence then appends an applied row', async () => {
+  it('runs the exact transactional sequence with the applied row inside the txn', async () => {
     const exec = new RecordingExecutor();
     const row = await applyMigration(exec, args());
 
+    // F4: the applied ledger row is inserted INSIDE the transaction, immediately
+    // before COMMIT, so the migration and its audit row commit atomically.
     expect(exec.texts).toEqual([
       'BEGIN',
       "SET LOCAL lock_timeout = '5000ms'",
       "SET LOCAL statement_timeout = '30000ms'",
       'CREATE TABLE t (id int)',
       'CREATE INDEX t_id_idx ON t (id)',
-      'COMMIT',
       expect.stringContaining(`INSERT INTO ${LEDGER_TABLE}`),
+      'COMMIT',
     ]);
 
-    // Ledger append happens after COMMIT.
-    expect(exec.texts.indexOf('COMMIT')).toBeLessThan(exec.texts.length - 1);
-    expect(exec.calls.at(-1)?.text).toContain('RETURNING *');
+    // COMMIT is the final query; the applied INSERT is the one right before it.
+    expect(exec.calls.at(-1)?.text).toBe('COMMIT');
+    expect(exec.calls.at(-2)?.text).toContain('RETURNING *');
 
     expect(row.status).toBe('applied');
     expect(row.proposal_id).toBe('prop-1');
@@ -152,6 +154,28 @@ describe('applyMigration — statement failure', () => {
     const persistedError = String(params[9]); // error column
     expect(persistedError).not.toContain('secretpw');
     expect(persistedError).toContain('***');
+  });
+
+  it('issues BEGIN, the statements, ROLLBACK, then the failed row (never COMMIT) (F4)', async () => {
+    const failing = Object.assign(new Error(`boom at ${SECRET_DSN}`), { code: '42P07' });
+    const exec = new RecordingExecutor({
+      failOn: (text) => (text === 'CREATE INDEX t_id_idx ON t (id)' ? failing : undefined),
+    });
+
+    await expect(applyMigration(exec, args())).rejects.toBeInstanceOf(MigrationApplyError);
+
+    // The failed ledger row is written AFTER ROLLBACK (fresh txn), outside the
+    // aborted transaction — and COMMIT never runs.
+    expect(exec.texts).toEqual([
+      'BEGIN',
+      "SET LOCAL lock_timeout = '5000ms'",
+      "SET LOCAL statement_timeout = '30000ms'",
+      'CREATE TABLE t (id int)',
+      'CREATE INDEX t_id_idx ON t (id)',
+      'ROLLBACK',
+      expect.stringContaining(`INSERT INTO ${LEDGER_TABLE}`),
+    ]);
+    expect(exec.texts).not.toContain('COMMIT');
   });
 
   it('does not leak the secret in the thrown error and exposes the SQLSTATE', async () => {
