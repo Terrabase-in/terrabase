@@ -1,0 +1,152 @@
+import { describe, it, expect } from 'vitest';
+import { TerrabaseError, ReadOnlyError } from '@terrabase-v2/core';
+import { applyMigration, MigrationApplyError, type ApplyMigrationArgs } from '../src/apply.js';
+import { computeChecksum } from '../src/checksum.js';
+import { LEDGER_TABLE } from '../src/ledger.js';
+import { RecordingExecutor, makeReport } from './helpers.js';
+
+const SQL = 'CREATE TABLE t (id int);\nCREATE INDEX t_id_idx ON t (id)';
+
+function args(overrides: Partial<ApplyMigrationArgs> = {}): ApplyMigrationArgs {
+  return {
+    proposalId: 'prop-1',
+    sql: SQL,
+    expectedChecksum: computeChecksum(SQL),
+    report: makeReport('ok'),
+    force: false,
+    approvedBy: 'alice',
+    lockTimeoutMs: 5000,
+    statementTimeoutMs: 30000,
+    readOnly: false,
+    ...overrides,
+  };
+}
+
+describe('applyMigration — happy path', () => {
+  it('runs the exact transactional sequence then appends an applied row', async () => {
+    const exec = new RecordingExecutor();
+    const row = await applyMigration(exec, args());
+
+    expect(exec.texts).toEqual([
+      'BEGIN',
+      "SET LOCAL lock_timeout = '5000ms'",
+      "SET LOCAL statement_timeout = '30000ms'",
+      'CREATE TABLE t (id int)',
+      'CREATE INDEX t_id_idx ON t (id)',
+      'COMMIT',
+      expect.stringContaining(`INSERT INTO ${LEDGER_TABLE}`),
+    ]);
+
+    // Ledger append happens after COMMIT.
+    expect(exec.texts.indexOf('COMMIT')).toBeLessThan(exec.texts.length - 1);
+    expect(exec.calls.at(-1)?.text).toContain('RETURNING *');
+
+    expect(row.status).toBe('applied');
+    expect(row.proposal_id).toBe('prop-1');
+    expect(row.approved_by).toBe('alice');
+    expect(row.applied_at).toBeInstanceOf(Date);
+    expect(row.error).toBeNull();
+  });
+
+  it('honors custom timeout values in the SET LOCAL statements', async () => {
+    const exec = new RecordingExecutor();
+    await applyMigration(exec, args({ lockTimeoutMs: 1000, statementTimeoutMs: 2000 }));
+    expect(exec.texts).toContain("SET LOCAL lock_timeout = '1000ms'");
+    expect(exec.texts).toContain("SET LOCAL statement_timeout = '2000ms'");
+  });
+});
+
+describe('applyMigration — refusals leave no trace', () => {
+  it('throws PROPOSAL_MODIFIED and issues no queries on checksum mismatch', async () => {
+    const exec = new RecordingExecutor();
+    await expect(applyMigration(exec, args({ expectedChecksum: 'not-the-checksum' }))).rejects.toMatchObject(
+      { code: 'PROPOSAL_MODIFIED' },
+    );
+    expect(exec.calls).toHaveLength(0);
+  });
+
+  it('throws BLOCKED_BY_SAFETY and issues no queries when block is not forced', async () => {
+    const exec = new RecordingExecutor();
+    await expect(applyMigration(exec, args({ report: makeReport('block') }))).rejects.toMatchObject({
+      code: 'BLOCKED_BY_SAFETY',
+    });
+    expect(exec.calls).toHaveLength(0);
+  });
+
+  it('refuses in read-only mode before any query', async () => {
+    const exec = new RecordingExecutor();
+    await expect(applyMigration(exec, args({ readOnly: true }))).rejects.toBeInstanceOf(ReadOnlyError);
+    expect(exec.calls).toHaveLength(0);
+  });
+
+  it('forced block without a token throws APPROVAL_REQUIRED (no queries)', async () => {
+    const exec = new RecordingExecutor();
+    await expect(
+      applyMigration(exec, args({ report: makeReport('block'), force: true })),
+    ).rejects.toMatchObject({ code: 'APPROVAL_REQUIRED' });
+    expect(exec.calls).toHaveLength(0);
+  });
+
+  it('applies a forced block when both force and an approval token are present', async () => {
+    const exec = new RecordingExecutor();
+    const row = await applyMigration(
+      exec,
+      args({ report: makeReport('block'), force: true, approvalToken: 'tok' }),
+    );
+    expect(row.status).toBe('applied');
+    expect(exec.texts).toContain('COMMIT');
+  });
+});
+
+describe('applyMigration — statement failure', () => {
+  const SECRET_DSN = 'postgres://user:secretpw@db.internal:5432/app';
+
+  it('rolls back, records a redacted failed row, and throws MigrationApplyError', async () => {
+    const failing = Object.assign(new Error(`connection to ${SECRET_DSN} failed`), { code: '08006' });
+    const exec = new RecordingExecutor({
+      failOn: (text) => (text === 'CREATE INDEX t_id_idx ON t (id)' ? failing : undefined),
+    });
+
+    await expect(applyMigration(exec, args())).rejects.toBeInstanceOf(MigrationApplyError);
+
+    // Transaction aborted: ROLLBACK issued, COMMIT never.
+    expect(exec.texts).toContain('ROLLBACK');
+    expect(exec.texts).not.toContain('COMMIT');
+
+    // A failed ledger row is appended after the rollback.
+    const insert = exec.calls.find((c) => c.text.includes('RETURNING *'));
+    expect(insert).toBeDefined();
+    const params = insert?.params ?? [];
+    expect(params[6]).toBe('failed'); // status column
+    expect(params[8]).toBeNull(); // applied_at column
+    const persistedError = String(params[9]); // error column
+    expect(persistedError).not.toContain('secretpw');
+    expect(persistedError).toContain('***');
+  });
+
+  it('does not leak the secret in the thrown error and exposes the SQLSTATE', async () => {
+    const failing = Object.assign(new Error(`fatal at ${SECRET_DSN}`), { code: '08006' });
+    const exec = new RecordingExecutor({ failOn: (text) => (text === 'BEGIN' ? failing : undefined) });
+
+    try {
+      await applyMigration(exec, args());
+      throw new Error('expected applyMigration to throw');
+    } catch (err) {
+      expect(err).toBeInstanceOf(MigrationApplyError);
+      const applyErr = err as MigrationApplyError;
+      expect(applyErr.message).not.toContain('secretpw');
+      expect(applyErr.sqlState).toBe('08006');
+    }
+  });
+});
+
+describe('applyMigration — empty migration', () => {
+  it('rejects a comment-only migration before opening a transaction', async () => {
+    const sql = '-- nothing here';
+    const exec = new RecordingExecutor();
+    await expect(
+      applyMigration(exec, args({ sql, expectedChecksum: computeChecksum(sql) })),
+    ).rejects.toBeInstanceOf(TerrabaseError);
+    expect(exec.calls).toHaveLength(0);
+  });
+});
