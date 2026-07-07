@@ -193,6 +193,35 @@ describe('applyMigration — statement failure', () => {
     }
   });
 
+  it('redacts EVERY DSN when a driver error carries two of them (thrown + ledger)', async () => {
+    const DSN_A = 'postgres://alice:passwordAAA@primary.internal:5432/app';
+    const DSN_B = 'postgres://bob:passwordBBB@replica.internal:5432/app';
+    const failing = Object.assign(
+      new Error(`could not connect to ${DSN_A}; failing over to ${DSN_B} also failed`),
+      { code: '08006' },
+    );
+    const exec = new RecordingExecutor({
+      failOn: (text) => (text === 'CREATE TABLE t (id int)' ? failing : undefined),
+    });
+
+    let thrown: MigrationApplyError | undefined;
+    await applyMigration(exec, args()).catch((e: unknown) => {
+      thrown = e as MigrationApplyError;
+    });
+
+    // The thrown error masks BOTH passwords (relies on core's redactDsn being global).
+    expect(thrown).toBeInstanceOf(MigrationApplyError);
+    expect(thrown?.message).not.toContain('passwordAAA');
+    expect(thrown?.message).not.toContain('passwordBBB');
+    expect(thrown?.message).toContain('***');
+
+    // The persisted `failed` ledger row masks both passwords too.
+    const insert = exec.calls.find((c) => c.text.includes('RETURNING *'));
+    const persistedError = String(insert?.params?.[9]);
+    expect(persistedError).not.toContain('passwordAAA');
+    expect(persistedError).not.toContain('passwordBBB');
+    expect(persistedError).toContain('***');
+  });
 });
 
 describe('applyMigration — timeout validation (F5)', () => {
