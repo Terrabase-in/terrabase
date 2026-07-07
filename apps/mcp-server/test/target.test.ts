@@ -22,6 +22,28 @@ describe('resolveTarget', () => {
     expect(t.dsn).toBe('postgres://u:p@localhost:5433/proj');
   });
 
+  it('excludes an inline # comment from an unquoted .env DSN', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tb-proj-'));
+    await writeFile(
+      join(dir, '.env'),
+      'TERRABASE_DATABASE_URL=postgres://u:p@localhost:5433/proj # local override\n',
+      'utf8',
+    );
+    const t = await resolveTarget({ projectPath: dir });
+    expect(t.dsn).toBe('postgres://u:p@localhost:5433/proj');
+  });
+
+  it('strips surrounding quotes and a trailing comment', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tb-proj-'));
+    await writeFile(
+      join(dir, '.env'),
+      'TERRABASE_DATABASE_URL="postgres://u:p@localhost:5433/proj" # local\n',
+      'utf8',
+    );
+    const t = await resolveTarget({ projectPath: dir });
+    expect(t.dsn).toBe('postgres://u:p@localhost:5433/proj');
+  });
+
   it('throws NO_TARGET when the project declares nothing and no dsn is given', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'tb-proj-'));
     await expect(resolveTarget({ projectPath: dir })).rejects.toMatchObject({ code: 'NO_TARGET' });

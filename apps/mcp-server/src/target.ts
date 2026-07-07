@@ -13,15 +13,8 @@ export interface ResolvedTarget {
   dsn: string;
 }
 
-const DSN_RE = /^\s*(?:export\s+)?TERRABASE_DATABASE_URL\s*=\s*(.+?)\s*$/m;
-
-function unquote(v: string): string {
-  const t = v.trim();
-  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
-    return t.slice(1, -1);
-  }
-  return t;
-}
+const DSN_RE =
+  /^\s*(?:export\s+)?TERRABASE_DATABASE_URL\s*=\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([^#\r\n]*))/m;
 
 /** Read the project's declared Postgres target from its own `.env` files only. */
 async function readProjectTarget(projectPath: string): Promise<string | undefined> {
@@ -33,8 +26,8 @@ async function readProjectTarget(projectPath: string): Promise<string | undefine
       continue;
     }
     const m = DSN_RE.exec(content);
-    if (m && m[1]) {
-      const dsn = unquote(m[1]);
+    if (m) {
+      const dsn = (m[1] ?? m[2] ?? m[3] ?? '').trim();
       if (dsn !== '') return dsn;
     }
   }

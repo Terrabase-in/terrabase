@@ -54,6 +54,22 @@ describe('propose_migration activity logging', () => {
     expect(records[0]?.summary.length).toBeGreaterThan(0);
   });
 
+  it('a failing activity sink does not fail the proposal', async () => {
+    const res = await proposeMigrationTool(
+      { sql: 'CREATE TABLE t (id int);' },
+      {
+        config: makeConfig(),
+        proposals: createProposalStore(),
+        activity: () => {
+          throw new Error('disk full');
+        },
+        now: () => '2026-07-08T00:00:00.000Z',
+      },
+    );
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent).toBeDefined();
+  });
+
   it('does nothing extra when no activity sink is injected (back-compat)', async () => {
     const res = await proposeMigrationTool(
       { sql: 'CREATE TABLE t (id int);' },

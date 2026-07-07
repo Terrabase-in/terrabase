@@ -9,6 +9,7 @@ import type { ToolDeps } from '../deps.js';
 import { toToolError, toolSuccess } from '../errors.js';
 import { basename } from 'node:path';
 import {
+  redactDsn,
   targetIdFromDsn,
   type ActivityProject,
   type SafetyReport,
@@ -133,25 +134,33 @@ export async function proposeMigrationTool(
     const summary = plan?.summary ?? ruleSummary(report);
 
     if (deps.activity) {
-      const project = await attributionFor(input.projectPath);
-      await deps.activity({
-        id: proposalId,
-        ts: deps.now ? deps.now() : new Date().toISOString(),
-        source: 'claude-code',
-        project,
-        tool: 'propose_migration',
-        ...(input.intent !== undefined ? { intent: input.intent } : {}),
-        verdict: report.verdict,
-        summary,
-        bestPractices: plan?.bestPractices ?? [],
-        changes: { sql, diagnostics: report.diagnostics },
-        status: 'proposed',
-      });
+      try {
+        const project = await attributionFor(input.projectPath);
+        await deps.activity({
+          id: proposalId,
+          ts: deps.now ? deps.now() : new Date().toISOString(),
+          source: 'claude-code',
+          project,
+          tool: 'propose_migration',
+          ...(input.intent !== undefined ? { intent: input.intent } : {}),
+          verdict: report.verdict,
+          summary,
+          bestPractices: plan?.bestPractices ?? [],
+          changes: { sql, diagnostics: report.diagnostics },
+          status: 'proposed',
+        });
+      } catch (logErr) {
+        // A best-effort audit log must never fail an already-successful proposal.
+        console.error(
+          '[terrabase] failed to record activity:',
+          redactDsn(logErr instanceof Error ? logErr.message : String(logErr)),
+        );
+      }
     }
 
     const text =
       `Proposed ${proposalId}: verdict=${report.verdict}, ${report.statementCount} statement(s), ` +
-      `${report.diagnostics.length} diagnostic(s). ${plan ? `Plan: ${plan.summary}` : summary} ` +
+      `${report.diagnostics.length} diagnostic(s). ${plan ? 'Plan: ' : ''}${summary} ` +
       `Review the report, then call apply_migration with this proposalId and approvalToken.`;
     return toolSuccess(text, { proposalId, sql, report, approvalToken });
   } catch (err) {
