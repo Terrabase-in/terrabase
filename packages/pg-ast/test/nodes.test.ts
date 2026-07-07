@@ -1,6 +1,4 @@
-// packages/pg-ast/test/nodes.test.ts
 import { describe, it, expect } from 'vitest';
-import { parse } from 'libpg-query';
 import type { Node } from 'libpg-query';
 import {
   nodeTag,
@@ -14,13 +12,7 @@ import {
   isInsertStmt,
   isUpdateStmt,
 } from '../src/nodes.js';
-
-async function firstStmtNode(sql: string): Promise<Node> {
-  const result = await parse(sql);
-  const raw = result.stmts?.[0];
-  if (!raw?.stmt) throw new Error('expected a parsed statement');
-  return raw.stmt;
-}
+import { firstStmtNode } from './helpers.js';
 
 describe('nodeTag', () => {
   it('returns the sole tag key of a tagged AST node', async () => {

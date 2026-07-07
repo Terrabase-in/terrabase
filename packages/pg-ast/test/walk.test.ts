@@ -1,15 +1,6 @@
-// packages/pg-ast/test/walk.test.ts
 import { describe, it, expect } from 'vitest';
-import { parse } from 'libpg-query';
-import type { Node } from 'libpg-query';
 import { walk, findAll } from '../src/walk.js';
-
-async function firstStmtNode(sql: string): Promise<Node> {
-  const result = await parse(sql);
-  const raw = result.stmts?.[0];
-  if (!raw?.stmt) throw new Error('expected a parsed statement');
-  return raw.stmt;
-}
+import { firstStmtNode } from './helpers.js';
 
 describe('walk', () => {
   it('visits every tagged node depth-first, including nested ones', async () => {
