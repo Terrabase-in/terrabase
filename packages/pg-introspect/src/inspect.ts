@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Client, Pool } from 'pg';
-import type { PoolClient } from 'pg';
+import type { ClientConfig, PoolClient } from 'pg';
 import pgStructure from 'pg-structure';
 import { NoDatabaseError, TerrabaseError, safeConnectionInfo } from '@terrabase-v2/core';
 import { mapDb, type DbLike } from './map.js';
@@ -62,6 +62,21 @@ export interface InspectDeps {
   ) => Promise<Map<string, number>>;
   /** Build an owned `Client` for the `dsn` path. Defaults to `new Client({ connectionString })`. */
   createClient?: (dsn: string) => Client;
+}
+
+/**
+ * Config for the dedicated `Client` we open on the `dsn` path. The timeouts matter for
+ * graceful degradation: without `connectionTimeoutMillis` a black-holed host would hang
+ * the connect forever, and without `statement_timeout` a wedged introspection query would
+ * hang the call. Applied only to the client WE own — never to a caller-provided client.
+ * Exported for unit testing; not part of the package's public API (see `index.ts`).
+ */
+export function ownedClientConfig(dsn: string): ClientConfig {
+  return {
+    connectionString: dsn,
+    connectionTimeoutMillis: 5000,
+    statement_timeout: 10000,
+  };
 }
 
 const defaultIntrospect = (
@@ -158,8 +173,7 @@ export async function inspectSchema(
 
   const introspect = deps.introspect ?? defaultIntrospect;
   const fetchRowCounts = deps.fetchRowCounts ?? defaultFetchRowCounts;
-  const createClient =
-    deps.createClient ?? ((dsn: string) => new Client({ connectionString: dsn }));
+  const createClient = deps.createClient ?? ((dsn: string) => new Client(ownedClientConfig(dsn)));
 
   const introspectAndMap = async (client: PgQueryable): Promise<SchemaModel> => {
     const db = await introspect(client, validated.schemas);

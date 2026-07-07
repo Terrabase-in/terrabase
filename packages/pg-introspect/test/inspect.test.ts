@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { Client, Pool } from 'pg';
 import { NoDatabaseError, TerrabaseError } from '@terrabase-v2/core';
-import { inspectSchema } from '../src/inspect.js';
+import { inspectSchema, ownedClientConfig } from '../src/inspect.js';
 import type { DbLike } from '../src/map.js';
 
 const fixtureDb: DbLike = {
@@ -139,6 +139,15 @@ describe('inspectSchema', () => {
     expect(connect).toHaveBeenCalledTimes(1);
     expect(end).toHaveBeenCalledTimes(1);
     expect(model.schemas[0]!.name).toBe('public');
+  });
+
+  it('gives the dsn-owned client connect and statement timeouts', () => {
+    // A black-holed host must not hang the process: the client we create for the dsn
+    // path carries a connect timeout and a statement timeout by default.
+    const cfg = ownedClientConfig('postgres://u:p@h:5432/db');
+    expect(cfg.connectionString).toBe('postgres://u:p@h:5432/db');
+    expect(cfg.connectionTimeoutMillis).toBe(5000);
+    expect(cfg.statement_timeout).toBe(10000);
   });
 
   it('maps a failed connection to NoDatabaseError (and still closes the client)', async () => {
