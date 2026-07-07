@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { ReadOnlyError, TerrabaseError, type SafetyReport } from '@terrabase-v2/core';
 
 /** Inputs to the approval gate (design §6). */
@@ -6,8 +7,28 @@ export interface GateOptions {
   force: boolean;
   /** Opaque approval token proving explicit sign-off. */
   approvalToken?: string | undefined;
+  /**
+   * The token this specific proposal expects. When provided, `approvalToken`
+   * must equal it (constant-time compare) — not merely be present — so a token
+   * issued for one proposal (e.g. a benign `warn`) cannot be replayed to force
+   * an unrelated `block`. When undefined, the gate falls back to presence-only
+   * approval. The orchestrator SHOULD pass a per-proposal token.
+   */
+  expectedToken?: string | undefined;
   /** Server is analysis-only; apply is refused outright. */
   readOnly: boolean;
+}
+
+/**
+ * Constant-time equality for two secrets. Buffers of unequal length can never be
+ * equal (and `timingSafeEqual` throws on length mismatch), so treat that as a
+ * mismatch without leaking the length via a thrown error.
+ */
+function tokensEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a, 'utf8');
+  const bb = Buffer.from(b, 'utf8');
+  if (ab.length !== bb.length) return false;
+  return timingSafeEqual(ab, bb);
 }
 
 /**
@@ -24,7 +45,14 @@ export function gate(report: SafetyReport, opts: GateOptions): void {
     throw new ReadOnlyError();
   }
 
-  const hasToken = typeof opts.approvalToken === 'string' && opts.approvalToken.length > 0;
+  // A token "counts" only if it is present AND (when a per-proposal token is
+  // expected) it matches that expected token. A present-but-wrong token is
+  // treated as no approval, so it funnels into the same APPROVAL_REQUIRED /
+  // BLOCKED_BY_SAFETY refusals as a missing token.
+  const tokenPresent = typeof opts.approvalToken === 'string' && opts.approvalToken.length > 0;
+  const hasToken =
+    tokenPresent &&
+    (opts.expectedToken === undefined || tokensEqual(opts.approvalToken as string, opts.expectedToken));
 
   switch (report.verdict) {
     case 'block':

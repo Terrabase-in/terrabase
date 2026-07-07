@@ -26,6 +26,13 @@ export interface ApplyMigrationArgs {
   force: boolean;
   /** Approval token proving explicit sign-off. */
   approvalToken?: string;
+  /**
+   * The token this proposal expects. When set, `approvalToken` must equal it
+   * (not just be present), binding the approval to this proposal so a token
+   * issued for another proposal cannot be replayed. The orchestrator SHOULD
+   * pass a per-proposal token.
+   */
+  expectedToken?: string;
   /** Who approved, recorded on the ledger row. */
   approvedBy?: string;
   /** `SET LOCAL lock_timeout` for the apply transaction, in milliseconds. */
@@ -43,9 +50,18 @@ const ApplyArgsSchema = z.object({
   report: SafetyReportSchema,
   force: z.boolean(),
   approvalToken: z.string().optional(),
+  expectedToken: z.string().optional(),
   approvedBy: z.string().optional(),
-  lockTimeoutMs: z.number().int().nonnegative(),
-  statementTimeoutMs: z.number().int().nonnegative(),
+  // Must be positive: Postgres treats `SET LOCAL ... = '0ms'` as "no limit", so a
+  // 0 (or negative) value would silently DISABLE the safety timeout, not tighten it.
+  lockTimeoutMs: z
+    .number()
+    .int()
+    .positive({ error: 'lockTimeoutMs must be a positive integer of milliseconds (0 disables the timeout in Postgres).' }),
+  statementTimeoutMs: z
+    .number()
+    .int()
+    .positive({ error: 'statementTimeoutMs must be a positive integer of milliseconds (0 disables the timeout in Postgres).' }),
   readOnly: z.boolean(),
 });
 
@@ -91,9 +107,10 @@ export async function applyMigration(
     force: args.force,
     readOnly: args.readOnly,
     ...(args.approvalToken !== undefined ? { approvalToken: args.approvalToken } : {}),
+    ...(args.expectedToken !== undefined ? { expectedToken: args.expectedToken } : {}),
   });
 
-  const statements = splitStatements(args.sql);
+  const statements = await splitStatements(args.sql);
   if (statements.length === 0) {
     throw new TerrabaseError(
       'VALIDATION_ERROR',
@@ -111,6 +128,7 @@ export async function applyMigration(
     approvedBy: args.approvedBy ?? null,
   };
 
+  let appliedRow: LedgerRow;
   try {
     await exec.query('BEGIN');
     await exec.query(`SET LOCAL lock_timeout = '${args.lockTimeoutMs}ms'`);
@@ -118,20 +136,26 @@ export async function applyMigration(
     for (const stmt of statements) {
       await exec.query(stmt);
     }
+    // Write the `applied` audit row INSIDE the transaction so the migration and
+    // its ledger row commit atomically — a crash between COMMIT and a
+    // post-commit insert would otherwise apply the migration with no audit row.
+    appliedRow = await insertLedgerRow(exec, {
+      ...base,
+      status: 'applied',
+      appliedAt: new Date(),
+      error: null,
+    });
     await exec.query('COMMIT');
   } catch (err) {
     await rollbackQuietly(exec);
     const message = redactDsn(err instanceof Error ? err.message : String(err));
+    // The `failed` row is written OUTSIDE the transaction: the aborted txn can't
+    // commit anything, so it goes in a fresh implicit transaction after ROLLBACK.
     await recordFailureQuietly(exec, { ...base, status: 'failed', appliedAt: null, error: message });
     throw new MigrationApplyError(message, sqlStateOf(err));
   }
 
-  return insertLedgerRow(exec, {
-    ...base,
-    status: 'applied',
-    appliedAt: new Date(),
-    error: null,
-  });
+  return appliedRow;
 }
 
 async function rollbackQuietly(exec: SqlExecutor): Promise<void> {

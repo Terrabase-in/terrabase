@@ -115,6 +115,9 @@ importers:
       '@terrabase-v2/core':
         specifier: workspace:*
         version: link:../core
+      '@terrabase-v2/pg-ast':
+        specifier: workspace:*
+        version: link:../pg-ast
       pg:
         specifier: ^8.13.1
         version: 8.22.0

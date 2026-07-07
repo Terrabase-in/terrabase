@@ -67,3 +67,91 @@ describe('gate — an empty-string token does not count as approval', () => {
     );
   });
 });
+
+describe('gate — expectedToken binds the approval to this proposal (F3)', () => {
+  it('block + force + matching token → no-throw', () => {
+    expect(
+      codeOf(() =>
+        gate(report('block'), {
+          force: true,
+          readOnly: false,
+          approvalToken: TOKEN,
+          expectedToken: TOKEN,
+        }),
+      ),
+    ).toBe('no-throw');
+  });
+
+  it('block + force + wrong token → APPROVAL_REQUIRED (a replayed/other token is refused)', () => {
+    expect(
+      codeOf(() =>
+        gate(report('block'), {
+          force: true,
+          readOnly: false,
+          approvalToken: 'token-for-a-different-proposal',
+          expectedToken: TOKEN,
+        }),
+      ),
+    ).toBe('APPROVAL_REQUIRED');
+  });
+
+  it('block + force + token of a different length → APPROVAL_REQUIRED (length mismatch = no match)', () => {
+    expect(
+      codeOf(() =>
+        gate(report('block'), {
+          force: true,
+          readOnly: false,
+          approvalToken: 'short',
+          expectedToken: TOKEN,
+        }),
+      ),
+    ).toBe('APPROVAL_REQUIRED');
+  });
+
+  it('warn + matching token → no-throw', () => {
+    expect(
+      codeOf(() =>
+        gate(report('warn'), {
+          force: false,
+          readOnly: false,
+          approvalToken: TOKEN,
+          expectedToken: TOKEN,
+        }),
+      ),
+    ).toBe('no-throw');
+  });
+
+  it('warn + wrong token → APPROVAL_REQUIRED', () => {
+    expect(
+      codeOf(() =>
+        gate(report('warn'), {
+          force: false,
+          readOnly: false,
+          approvalToken: 'nope',
+          expectedToken: TOKEN,
+        }),
+      ),
+    ).toBe('APPROVAL_REQUIRED');
+  });
+
+  it('block (not forced) + matching token → BLOCKED_BY_SAFETY (force is still required first)', () => {
+    expect(
+      codeOf(() =>
+        gate(report('block'), {
+          force: false,
+          readOnly: false,
+          approvalToken: TOKEN,
+          expectedToken: TOKEN,
+        }),
+      ),
+    ).toBe('BLOCKED_BY_SAFETY');
+  });
+
+  it('undefined expectedToken preserves presence-only behavior (warn + any non-empty token → no-throw)', () => {
+    expect(
+      codeOf(() =>
+        gate(report('warn'), { force: false, readOnly: false, approvalToken: 'anything' }),
+      ),
+    ).toBe('no-throw');
+  });
+});
