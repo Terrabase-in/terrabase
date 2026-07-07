@@ -30,6 +30,20 @@ describe('redactDsn', () => {
     const out = redactDsn('postgres://u:p@h/d');
     expect(out).not.toContain(':p@');
   });
+
+  it('masks every password when a message contains multiple URL DSNs', () => {
+    const out = redactDsn(
+      'connect failed for postgres://u:PWA@h1:5432/db then postgres://u:PWB@h2:5432/db',
+    );
+    expect(out).not.toContain('PWA');
+    expect(out).not.toContain('PWB');
+  });
+
+  it('masks every password when a message contains multiple keyword DSNs', () => {
+    const out = redactDsn('host=a password=aaa dbname=x | host=b password=bbb dbname=y');
+    expect(out).not.toContain('aaa');
+    expect(out).not.toContain('bbb');
+  });
 });
 
 describe('safeConnectionInfo', () => {

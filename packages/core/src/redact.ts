@@ -8,13 +8,11 @@ import { parse } from 'pg-connection-string';
  */
 export function redactDsn(dsn: string): string {
   try {
-    // URL form: replace the password segment in `user:pw@`.
-    const urlRedacted = dsn.replace(/(\/\/[^:/@\s]+:)([^@/\s]+)(@)/, '$1***$3');
-    if (urlRedacted !== dsn) return urlRedacted;
-
-    // Keyword form: mask `password=...` (quoted or bare). Applied directly
-    // rather than via a parser, since libpq keyword strings are not URIs.
-    return dsn.replace(/(password\s*=\s*)('[^']*'|"[^"]*"|[^\s]+)/i, '$1***');
+    // Apply BOTH forms globally: a single log line can carry more than one DSN
+    // (e.g. a pool fallback error), and every password must be masked, not just
+    // the first. URL form (`user:pw@`) then libpq keyword form (`password=...`).
+    const urlRedacted = dsn.replace(/(\/\/[^:/@\s]+:)([^@/\s]+)(@)/g, '$1***$3');
+    return urlRedacted.replace(/(password\s*=\s*)('[^']*'|"[^"]*"|[^\s]+)/gi, '$1***');
   } catch {
     return '***redacted-dsn***';
   }
