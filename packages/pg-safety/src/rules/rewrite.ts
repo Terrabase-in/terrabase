@@ -5,6 +5,8 @@ import {
   alterCmds,
   columnDefOf,
   columnConstraints,
+  baseTypeName,
+  SERIAL_TYPES,
   type Rule,
   type RuleHit,
 } from '../context.js';
@@ -86,6 +88,17 @@ export const rewriteRules: Rule[] = [
         if (cmd.subtype !== 'AT_AddColumn') continue;
         const colDef = columnDefOf(cmd.def);
         if (colDef === undefined) continue;
+        // serial/bigserial carry no explicit default in the AST, but expand to
+        // NOT NULL + a volatile nextval() default, rewriting the table on every version.
+        const base = baseTypeName(colDef);
+        if (base !== undefined && SERIAL_TYPES.has(base)) {
+          hits.push({
+            message: `ADD COLUMN ... ${base} expands to a NOT NULL column with a volatile nextval() default, rewriting the whole table under an ACCESS EXCLUSIVE lock.`,
+            suggestion:
+              'Add a plain nullable bigint, create a sequence, backfill from it in batches, then attach the DEFAULT (or an identity) — instead of serial in one step.',
+          });
+          continue;
+        }
         const def = columnConstraints(colDef).find((c) => c.contype === 'CONSTR_DEFAULT');
         if (def === undefined) continue;
         const volatile = hasVolatileDefault(def.raw_expr);

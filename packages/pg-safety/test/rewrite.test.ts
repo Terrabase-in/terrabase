@@ -75,6 +75,26 @@ describe('table-rewrite rules (warn)', () => {
     ).not.toContain('adding-required-field');
   });
 
+  it('adding-field-with-default: serial/bigserial ADD COLUMN rewrites the table (F3)', async () => {
+    // serial expands to NOT NULL + a volatile nextval() default → rewrites on every version.
+    await expectRule(
+      'ALTER TABLE t ADD COLUMN id serial;',
+      'adding-field-with-default',
+      'warn',
+      { pgVersion: 16 },
+    );
+    await expectRule(
+      'ALTER TABLE t ADD COLUMN id bigserial;',
+      'adding-field-with-default',
+      'warn',
+      { pgVersion: 16 },
+    );
+    // A plain nullable column with no default is safe.
+    expect(await ruleIds('ALTER TABLE t ADD COLUMN id int;', { pgVersion: 16 })).not.toContain(
+      'adding-field-with-default',
+    );
+  });
+
   it('ban-add-stored-generated-column fires on STORED generated column', async () => {
     await expectRule(
       'ALTER TABLE users ADD COLUMN c int GENERATED ALWAYS AS (a + 1) STORED;',

@@ -6,6 +6,7 @@ import {
   columnDefsIn,
   baseTypeName,
   hasTypmods,
+  SERIAL_TYPES,
   type Rule,
   type RuleHit,
 } from '../context.js';
@@ -23,8 +24,6 @@ const DDL_TAGS = new Set([
   'CreateDomainStmt',
   'AlterDomainStmt',
 ]);
-
-const SERIAL_TYPES = new Set(['serial', 'bigserial', 'smallserial', 'serial2', 'serial4', 'serial8']);
 
 function colLabel(name: string | undefined): string {
   return name !== undefined ? `Column "${name}"` : 'A column';
