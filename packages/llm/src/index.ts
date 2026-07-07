@@ -18,3 +18,10 @@ export {
 } from './draft.js';
 
 export { zodToJsonSchema, type JsonSchema } from './schema.js';
+
+export {
+  planChange,
+  PlanChangeSchema,
+  type PlanChange,
+  type PlanChangeArgs,
+} from './plan.js';
