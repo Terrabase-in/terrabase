@@ -1,5 +1,34 @@
 import { isIndexStmt, isDropStmt } from '@terrabase-v2/pg-ast';
-import { defineRule, alterCmds, constraintOf, type Rule, type RuleHit } from '../context.js';
+import {
+  defineRule,
+  alterCmds,
+  constraintOf,
+  addColumnConstraints,
+  type Rule,
+  type RuleHit,
+} from '../context.js';
+
+const UNIQUE_HIT: RuleHit = {
+  message:
+    'ADD CONSTRAINT ... UNIQUE builds the backing index under an ACCESS EXCLUSIVE lock, blocking writes for the whole build.',
+  suggestion:
+    'CREATE UNIQUE INDEX CONCURRENTLY first, then ALTER TABLE ... ADD CONSTRAINT ... UNIQUE USING INDEX <index> to attach it without a long lock.',
+};
+
+const PRIMARY_KEY_HIT: RuleHit = {
+  message:
+    'ADD PRIMARY KEY builds a unique index under an ACCESS EXCLUSIVE lock and scans the table to enforce NOT NULL.',
+  suggestion:
+    'CREATE UNIQUE INDEX CONCURRENTLY on the key column(s), then ADD CONSTRAINT ... PRIMARY KEY USING INDEX <index> to attach it.',
+};
+
+function notValidHit(kind: 'foreign key' | 'check'): RuleHit {
+  return {
+    message: `Adding a ${kind} constraint validates every existing row under a lock that blocks writes for the duration of the scan.`,
+    suggestion:
+      'Add the constraint with NOT VALID first (fast, metadata-only), then run VALIDATE CONSTRAINT separately (takes only a SHARE UPDATE EXCLUSIVE lock).',
+  };
+}
 
 export const lockingRules: Rule[] = [
   defineRule({
@@ -62,14 +91,11 @@ export const lockingRules: Rule[] = [
       for (const cmd of alterCmds(ctx.node)) {
         if (cmd.subtype !== 'AT_AddConstraint') continue;
         const con = constraintOf(cmd.def);
-        if (con?.contype === 'CONSTR_UNIQUE' && (con.keys?.length ?? 0) > 0) {
-          hits.push({
-            message:
-              'ADD CONSTRAINT ... UNIQUE builds the backing index under an ACCESS EXCLUSIVE lock, blocking writes for the whole build.',
-            suggestion:
-              'CREATE UNIQUE INDEX CONCURRENTLY first, then ALTER TABLE ... ADD CONSTRAINT ... UNIQUE USING INDEX <index> to attach it without a long lock.',
-          });
-        }
+        if (con?.contype === 'CONSTR_UNIQUE' && (con.keys?.length ?? 0) > 0) hits.push(UNIQUE_HIT);
+      }
+      // Inline `ADD COLUMN c ... UNIQUE` builds the same index under the same lock.
+      for (const con of addColumnConstraints(ctx.node)) {
+        if (con.contype === 'CONSTR_UNIQUE') hits.push(UNIQUE_HIT);
       }
       return hits;
     },
@@ -84,13 +110,12 @@ export const lockingRules: Rule[] = [
         if (cmd.subtype !== 'AT_AddConstraint') continue;
         const con = constraintOf(cmd.def);
         if (con?.contype === 'CONSTR_PRIMARY' && (con.keys?.length ?? 0) > 0) {
-          hits.push({
-            message:
-              'ADD PRIMARY KEY builds a unique index under an ACCESS EXCLUSIVE lock and scans the table to enforce NOT NULL.',
-            suggestion:
-              'CREATE UNIQUE INDEX CONCURRENTLY on the key column(s), then ADD CONSTRAINT ... PRIMARY KEY USING INDEX <index> to attach it.',
-          });
+          hits.push(PRIMARY_KEY_HIT);
         }
+      }
+      // Inline `ADD COLUMN c ... PRIMARY KEY` does the same index build + NOT NULL scan.
+      for (const con of addColumnConstraints(ctx.node)) {
+        if (con.contype === 'CONSTR_PRIMARY') hits.push(PRIMARY_KEY_HIT);
       }
       return hits;
     },
@@ -101,23 +126,22 @@ export const lockingRules: Rule[] = [
     severity: 'warn',
     detect(ctx) {
       const hits: RuleHit[] = [];
-      for (const cmd of alterCmds(ctx.node)) {
-        if (cmd.subtype !== 'AT_AddConstraint') continue;
-        const con = constraintOf(cmd.def);
+      const consider = (con: ReturnType<typeof constraintOf>): void => {
         const kind =
           con?.contype === 'CONSTR_FOREIGN'
             ? 'foreign key'
             : con?.contype === 'CONSTR_CHECK'
               ? 'check'
               : undefined;
-        if (kind !== undefined && con?.skip_validation !== true) {
-          hits.push({
-            message: `Adding a ${kind} constraint validates every existing row under a lock that blocks writes for the duration of the scan.`,
-            suggestion:
-              'Add the constraint with NOT VALID first (fast, metadata-only), then run VALIDATE CONSTRAINT separately (takes only a SHARE UPDATE EXCLUSIVE lock).',
-          });
-        }
+        if (kind !== undefined && con?.skip_validation !== true) hits.push(notValidHit(kind));
+      };
+      for (const cmd of alterCmds(ctx.node)) {
+        if (cmd.subtype !== 'AT_AddConstraint') continue;
+        consider(constraintOf(cmd.def));
       }
+      // Inline `ADD COLUMN c ... REFERENCES x` / `CHECK (...)` also validates every existing row
+      // (an inline column FK/CHECK cannot be written NOT VALID, so it always scans).
+      for (const con of addColumnConstraints(ctx.node)) consider(con);
       return hits;
     },
   }),

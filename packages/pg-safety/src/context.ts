@@ -150,3 +150,29 @@ export function columnConstraints(colDef: ColumnDefNode): ConstraintNode[] {
   }
   return out;
 }
+
+/**
+ * Every inline `Constraint` written on a column added by an `ADD COLUMN` command
+ * (e.g. `ADD COLUMN c text UNIQUE`). libpg_query nests these on the new
+ * `ColumnDef`, not in a separate `AT_AddConstraint`, so locking rules must scan
+ * them too.
+ */
+export function addColumnConstraints(node: Node): ConstraintNode[] {
+  const out: ConstraintNode[] = [];
+  for (const cmd of alterCmds(node)) {
+    if (cmd.subtype !== 'AT_AddColumn') continue;
+    const cd = columnDefOf(cmd.def);
+    if (cd !== undefined) out.push(...columnConstraints(cd));
+  }
+  return out;
+}
+
+/** Type names that Postgres expands to a NOT NULL column with a `nextval()` default. */
+export const SERIAL_TYPES = new Set([
+  'serial',
+  'bigserial',
+  'smallserial',
+  'serial2',
+  'serial4',
+  'serial8',
+]);
