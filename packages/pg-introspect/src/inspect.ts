@@ -1,13 +1,28 @@
 import { z } from 'zod';
-import { Client } from 'pg';
-import type { Pool } from 'pg';
+import { Client, Pool } from 'pg';
+import type { PoolClient } from 'pg';
 import pgStructure from 'pg-structure';
 import { NoDatabaseError, TerrabaseError, safeConnectionInfo } from '@terrabase-v2/core';
 import { mapDb, type DbLike } from './map.js';
 import type { SchemaModel } from './model.js';
 
-/** A connected node-postgres `Client` or `Pool`. */
+/** A node-postgres `Client` or `Pool` — what a caller may hand us via `opts.client`. */
 type PgConnection = Client | Pool;
+
+/**
+ * Anything we can run queries on: a `Client`, a `Pool`, or a `PoolClient` we checked
+ * out of a `Pool` ourselves. Introspection and the row-count query accept any of these.
+ */
+type PgQueryable = Client | Pool | PoolClient;
+
+/**
+ * Distinguish a `Pool` from a `Client`. Both expose `.query`/`.connect`, so we key off
+ * the numeric checkout counters a `Pool` has and a `Client` does not; `instanceof` covers
+ * real pools directly, the duck-type covers fakes without importing pg internals.
+ */
+function isPool(conn: PgConnection): conn is Pool {
+  return conn instanceof Pool || typeof (conn as { totalCount?: unknown }).totalCount === 'number';
+}
 
 /** Validate the pg client/pool structurally — enough that `pg-structure` can query with it. */
 const pgConnectionSchema = z.custom<PgConnection>(
@@ -37,12 +52,12 @@ export type InspectSchemaOptions = z.infer<typeof OptionsSchema>;
 export interface InspectDeps {
   /** Reverse-engineer the schema. Defaults to `pg-structure`. */
   introspect?: (
-    client: PgConnection | string,
+    client: PgQueryable | string,
     includeSchemas: string[] | undefined,
   ) => Promise<DbLike>;
   /** Fetch `pg_class` row estimates keyed by `"<schema>.<table>"`. Defaults to a live query. */
   fetchRowCounts?: (
-    client: PgConnection,
+    client: PgQueryable,
     schemas: string[] | undefined,
   ) => Promise<Map<string, number>>;
   /** Build an owned `Client` for the `dsn` path. Defaults to `new Client({ connectionString })`. */
@@ -50,7 +65,7 @@ export interface InspectDeps {
 }
 
 const defaultIntrospect = (
-  client: PgConnection | string,
+  client: PgQueryable | string,
   includeSchemas: string[] | undefined,
 ): Promise<DbLike> =>
   // `keepConnection` stops pg-structure from closing a connection we own the lifecycle of.
@@ -68,7 +83,7 @@ interface RowCountRow {
 }
 
 const defaultFetchRowCounts = async (
-  client: PgConnection,
+  client: PgQueryable,
   schemas: string[] | undefined,
 ): Promise<Map<string, number>> => {
   const filters = [
@@ -146,26 +161,42 @@ export async function inspectSchema(
   const createClient =
     deps.createClient ?? ((dsn: string) => new Client({ connectionString: dsn }));
 
-  const run = async (client: PgConnection, ownsClient: boolean): Promise<SchemaModel> => {
-    try {
-      const db = await introspect(client, validated.schemas);
-      const rowCounts = await fetchRowCounts(client, validated.schemas);
-      return mapDb(db, {
-        schemas: validated.schemas,
-        tables: validated.tables,
-        rowCounts,
-      });
-    } catch (err) {
-      if (err instanceof TerrabaseError) throw err;
-      if (isConnectionError(err)) throw new NoDatabaseError();
-      throw err;
-    } finally {
-      if (ownsClient) await (client as Client).end().catch(() => undefined);
-    }
+  const introspectAndMap = async (client: PgQueryable): Promise<SchemaModel> => {
+    const db = await introspect(client, validated.schemas);
+    const rowCounts = await fetchRowCounts(client, validated.schemas);
+    return mapDb(db, {
+      schemas: validated.schemas,
+      tables: validated.tables,
+      rowCounts,
+    });
+  };
+
+  const surface = (err: unknown): never => {
+    if (err instanceof TerrabaseError) throw err;
+    if (isConnectionError(err)) throw new NoDatabaseError();
+    throw err;
   };
 
   if (validated.client !== undefined) {
-    return run(validated.client, false);
+    const conn = validated.client;
+    // A `Pool` needs a checked-out client we release ourselves: pg-structure would call
+    // `pool.connect()` and never release it (we pass `keepConnection`), leaking a pooled
+    // connection per call until the pool is exhausted. A `Client` is used as-is.
+    if (isPool(conn)) {
+      const checkedOut = await conn.connect();
+      try {
+        return await introspectAndMap(checkedOut);
+      } catch (err) {
+        return surface(err);
+      } finally {
+        checkedOut.release();
+      }
+    }
+    try {
+      return await introspectAndMap(conn);
+    } catch (err) {
+      return surface(err);
+    }
   }
 
   if (validated.dsn !== undefined) {
@@ -176,7 +207,13 @@ export async function inspectSchema(
       await owned.end().catch(() => undefined);
       throw new NoDatabaseError(connectionMessage(validated.dsn));
     }
-    return run(owned, true);
+    try {
+      return await introspectAndMap(owned);
+    } catch (err) {
+      return surface(err);
+    } finally {
+      await owned.end().catch(() => undefined);
+    }
   }
 
   throw new NoDatabaseError();

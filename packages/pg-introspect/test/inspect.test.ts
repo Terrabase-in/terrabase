@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { Client } from 'pg';
+import type { Client, Pool } from 'pg';
 import { NoDatabaseError, TerrabaseError } from '@terrabase-v2/core';
 import { inspectSchema } from '../src/inspect.js';
 import type { DbLike } from '../src/map.js';
@@ -39,6 +39,24 @@ function fakeClient(overrides: Partial<Record<'connect' | 'end' | 'query', unkno
   } as unknown as Client;
 }
 
+/** A checked-out pool client: queryable, with a `release` spy. */
+function fakePoolClient(release: () => void) {
+  return { query: async () => ({ rows: [] }), release };
+}
+
+/**
+ * A fake `pg.Pool`: queryable (passes the zod boundary), duck-typed as a Pool via
+ * `totalCount`/`idleCount`, and hands out `poolClient` from `connect()`.
+ */
+function fakePool(poolClient: unknown, connect = vi.fn(async () => poolClient)): Pool {
+  return {
+    query: async () => ({ rows: [] }),
+    connect,
+    totalCount: 0,
+    idleCount: 0,
+  } as unknown as Pool;
+}
+
 describe('inspectSchema', () => {
   it('throws NoDatabaseError when neither client nor dsn is given', async () => {
     await expect(inspectSchema({})).rejects.toBeInstanceOf(NoDatabaseError);
@@ -67,6 +85,41 @@ describe('inspectSchema', () => {
     expect(fetchRowCounts).toHaveBeenCalledWith(client, ['public']);
     expect(model.schemas[0]!.tables[0]!.approxRowCount).toBe(5);
     expect(model.schemas[0]!.tables[0]!.primaryKey).toEqual(['id']);
+  });
+
+  it('checks out and releases exactly one client when given a Pool', async () => {
+    const release = vi.fn();
+    const poolClient = fakePoolClient(release);
+    const connect = vi.fn(async () => poolClient);
+    const pool = fakePool(poolClient, connect);
+    const introspect = vi.fn(async () => fixtureDb);
+    const fetchRowCounts = vi.fn(async () => new Map<string, number>([['public.t', 7]]));
+
+    const model = await inspectSchema({ client: pool }, { introspect, fetchRowCounts });
+
+    // Exactly one checkout, exactly one release — never leak a pooled connection.
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+    // Introspection and row counts ran on the checked-out client, not the Pool itself.
+    expect(introspect).toHaveBeenCalledWith(poolClient, undefined);
+    expect(fetchRowCounts).toHaveBeenCalledWith(poolClient, undefined);
+    expect(model.schemas[0]!.tables[0]!.approxRowCount).toBe(7);
+  });
+
+  it('releases the checked-out client even when introspection throws', async () => {
+    const release = vi.fn();
+    const poolClient = fakePoolClient(release);
+    const pool = fakePool(poolClient);
+    const introspect = vi.fn(async () => {
+      throw new Error('boom');
+    });
+    await expect(
+      inspectSchema(
+        { client: pool },
+        { introspect, fetchRowCounts: vi.fn(async () => new Map<string, number>()) },
+      ),
+    ).rejects.toThrow('boom');
+    expect(release).toHaveBeenCalledTimes(1);
   });
 
   it('creates, connects and ends its own client for the dsn path', async () => {
