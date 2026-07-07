@@ -32,6 +32,14 @@ describe('parseStatements', () => {
     expect(stmts).toHaveLength(2);
   });
 
+  it('slices statements by UTF-8 byte offset, not UTF-16 code units', async () => {
+    const sql = "SELECT 'héllo wörld 日本語 emoji 🎉 test';\nDROP TABLE foo;";
+    const stmts = await parseStatements(sql);
+    expect(stmts).toHaveLength(2);
+    expect(stmts[1]?.sql).toBe('DROP TABLE foo');
+    expect(isDropStmt(stmts[1]?.node)).toBe(true);
+  });
+
   it('throws a ParseError with position details on invalid SQL', async () => {
     await expect(parseStatements('DROP TABLE FROM;')).rejects.toThrow(ParseError);
 

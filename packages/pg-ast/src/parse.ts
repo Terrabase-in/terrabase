@@ -41,16 +41,22 @@ export async function parseStatements(sql: string): Promise<ParsedStatement[]> {
     throw toParseError(err, sql);
   })) as ParseResult;
 
+  // `stmt_location`/`stmt_len` are byte offsets into the UTF-8 source, not
+  // UTF-16 code unit offsets, so slicing must go through a `Buffer`, not `sql.slice`.
+  const bytes = Buffer.from(sql, 'utf8');
   const stmts = result.stmts ?? [];
   return stmts.map((raw, index) => {
     if (raw.stmt === undefined) {
       throw new ParseError('Statement produced no AST node', { index, sql });
     }
     const location = raw.stmt_location ?? 0;
-    const length = raw.stmt_len ?? sql.length - location;
+    const length = raw.stmt_len ?? bytes.length - location;
     return {
       index,
-      sql: sql.slice(location, location + length).trim(),
+      sql: bytes
+        .subarray(location, location + length)
+        .toString('utf8')
+        .trim(),
       node: raw.stmt,
       location,
       length,
