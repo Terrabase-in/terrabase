@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+.turbo/
+*.tsbuildinfo
+
+# env — only .env.example is tracked
+.env
+.env.*
+!.env.example
+
+# editor / os
+.DS_Store
+*.log
