@@ -31,6 +31,17 @@ describe('hygiene rules (info)', () => {
     ).not.toContain('ban-uncommitted-transaction');
   });
 
+  it('ban-uncommitted-transaction flags a nested BEGIN (F5)', async () => {
+    const diag = await expectRule(
+      'BEGIN; BEGIN; SELECT 1; COMMIT;',
+      'ban-uncommitted-transaction',
+      'info',
+    );
+    expect(diag.message.toLowerCase()).toContain('nest');
+    // A single, properly closed transaction is not nested.
+    expect(await ruleIds('BEGIN; SELECT 1; COMMIT;')).not.toContain('ban-uncommitted-transaction');
+  });
+
   it('prefer-bigint-over-int fires on int/smallint columns', async () => {
     await expectRule('CREATE TABLE t (id integer);', 'prefer-bigint-over-int', 'info');
     expect(await ruleIds('CREATE TABLE t (id bigint);')).not.toContain('prefer-bigint-over-int');
