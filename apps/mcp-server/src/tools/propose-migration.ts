@@ -7,6 +7,14 @@ import { draftMigration } from '@terrabase-v2/llm';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { ToolDeps } from '../deps.js';
 import { toToolError, toolSuccess } from '../errors.js';
+import { basename } from 'node:path';
+import {
+  targetIdFromDsn,
+  type ActivityProject,
+  type SafetyReport,
+} from '@terrabase-v2/core';
+import { planChange, type PlanChange } from '@terrabase-v2/llm';
+import { resolveTarget } from '../target.js';
 
 const inputObject = z.object({
   intent: z
@@ -19,6 +27,10 @@ const inputObject = z.object({
     .optional()
     .describe('Raw migration SQL to analyze directly (bypasses the LLM). Exactly one of intent|sql.'),
   targetTables: z.array(z.string().min(1)).optional().describe('Optional target tables, for context.'),
+  projectPath: z
+    .string()
+    .optional()
+    .describe('Absolute path of the calling project, used to attribute activity and resolve its target.'),
 });
 
 export const proposeMigrationInputShape = inputObject.shape;
@@ -42,6 +54,25 @@ export const proposeMigrationOutputShape = {
  * Degradation: `intent` with no LLM → `NoLlmError` (pass `sql` instead);
  * empty/invalid `sql` → `PARSE_ERROR`; both/neither of intent|sql → validation error.
  */
+/** Deterministic one-line summary from the report, used when no LLM plan exists. */
+function ruleSummary(report: SafetyReport): string {
+  if (report.verdict === 'ok') {
+    return `${report.statementCount} statement(s), no safety findings.`;
+  }
+  return `${report.statementCount} statement(s), verdict ${report.verdict}, ${report.diagnostics.length} finding(s).`;
+}
+
+/** Best-effort project attribution from the calling project's declared target. */
+async function attributionFor(projectPath: string | undefined): Promise<ActivityProject> {
+  if (!projectPath) return { path: '(unknown)', name: '(unknown)', targetId: '(none)' };
+  try {
+    const { dsn } = await resolveTarget({ projectPath });
+    return { path: projectPath, name: basename(projectPath), targetId: targetIdFromDsn(dsn) };
+  } catch {
+    return { path: projectPath, name: basename(projectPath), targetId: '(none)' };
+  }
+}
+
 export async function proposeMigrationTool(
   input: ProposeMigrationInput,
   deps: ToolDeps,
@@ -85,10 +116,43 @@ export async function proposeMigrationTool(
       pgVersion: deps.config.pgVersion,
     });
 
+    // --- intelligence layer: advisory plan (skipped cleanly if Ollama down) ---
+    let plan: PlanChange | undefined;
+    if (deps.llm) {
+      try {
+        plan = await planChange(deps.llm, {
+          ...(hasSql ? { sql } : { intent: input.intent as string }),
+          pgVersion: deps.config.pgVersion,
+          diagnostics: report.diagnostics,
+        });
+      } catch (err) {
+        if (!(err instanceof NoLlmError)) throw err;
+        // Ollama unreachable → advisory plan skipped; fall through to rule summary.
+      }
+    }
+    const summary = plan?.summary ?? ruleSummary(report);
+
+    if (deps.activity) {
+      const project = await attributionFor(input.projectPath);
+      await deps.activity({
+        id: proposalId,
+        ts: deps.now ? deps.now() : new Date().toISOString(),
+        source: 'claude-code',
+        project,
+        tool: 'propose_migration',
+        ...(input.intent !== undefined ? { intent: input.intent } : {}),
+        verdict: report.verdict,
+        summary,
+        bestPractices: plan?.bestPractices ?? [],
+        changes: { sql, diagnostics: report.diagnostics },
+        status: 'proposed',
+      });
+    }
+
     const text =
       `Proposed ${proposalId}: verdict=${report.verdict}, ${report.statementCount} statement(s), ` +
-      `${report.diagnostics.length} diagnostic(s). Review the report, then call apply_migration ` +
-      `with this proposalId and approvalToken.`;
+      `${report.diagnostics.length} diagnostic(s). ${plan ? `Plan: ${plan.summary}` : summary} ` +
+      `Review the report, then call apply_migration with this proposalId and approvalToken.`;
     return toolSuccess(text, { proposalId, sql, report, approvalToken });
   } catch (err) {
     return toToolError(err);
