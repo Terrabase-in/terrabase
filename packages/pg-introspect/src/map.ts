@@ -89,9 +89,22 @@ export interface MapOptions {
 }
 
 /**
+ * The two canonical suffixes pg-structure embeds in a temporal type's `name`.
+ * The fractional-seconds precision belongs BEFORE the suffix, not at the end.
+ */
+const TIME_ZONE_SUFFIXES = [' without time zone', ' with time zone'] as const;
+
+/**
  * Render a column's full SQL type string from its pg-structure parts, e.g.
  * `character varying(255)`, `numeric(6,2)`, `text[]`. Length and precision are
  * mutually exclusive in Postgres, so at most one parenthesised modifier is emitted.
+ *
+ * Temporal types (`timestamp`/`time` `with`/`without time zone`) carry their
+ * fractional-seconds precision in `column.precision`, but pg-structure reports the
+ * canonical name with the zone suffix already attached. The precision modifier must
+ * sit right after the base word — `timestamp(3) with time zone`, not the invalid
+ * `timestamp with time zone(3)`. `interval`/plain `timestamp`/`time` have no suffix,
+ * so appending the modifier at the end (as for `numeric`) is already correct.
  */
 export function formatColumnType(column: ColumnLike): string {
   let modifier = '';
@@ -103,7 +116,15 @@ export function formatColumnType(column: ColumnLike): string {
         ? `(${column.precision},${column.scale})`
         : `(${column.precision})`;
   }
-  return `${column.type.name}${modifier}${'[]'.repeat(Math.max(0, column.arrayDimension))}`;
+  const arraySuffix = '[]'.repeat(Math.max(0, column.arrayDimension));
+  const name = column.type.name;
+  for (const zone of TIME_ZONE_SUFFIXES) {
+    if (name.endsWith(zone)) {
+      const base = name.slice(0, name.length - zone.length);
+      return `${base}${modifier}${zone}${arraySuffix}`;
+    }
+  }
+  return `${name}${modifier}${arraySuffix}`;
 }
 
 function mapColumn(column: ColumnLike): ColumnModel {
