@@ -162,4 +162,23 @@ describe('inspectSchema', () => {
       inspectSchema({ dsn: 'postgres://u@h/db' }, { createClient: () => owned }),
     ).rejects.toBeInstanceOf(NoDatabaseError);
   });
+
+  it('wraps a non-connection introspection error as a redacted TerrabaseError', async () => {
+    const client = fakeClient();
+    const introspect = vi.fn(async () => {
+      throw new Error('permission denied while reading postgres://admin:s3cret@db.internal:5432/app');
+    });
+    const err = await inspectSchema(
+      { client },
+      { introspect, fetchRowCounts: vi.fn(async () => new Map<string, number>()) },
+    ).catch((e: unknown) => e);
+
+    // Typed and distinct from the clean connection-failure path...
+    expect(err).toBeInstanceOf(TerrabaseError);
+    expect(err).not.toBeInstanceOf(NoDatabaseError);
+    // ...and the DSN password never leaks in the surfaced message.
+    const message = (err as TerrabaseError).message;
+    expect(message).not.toContain('s3cret');
+    expect(message).toContain('***');
+  });
 });

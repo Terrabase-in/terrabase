@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { Client, Pool } from 'pg';
 import type { ClientConfig, PoolClient } from 'pg';
 import pgStructure from 'pg-structure';
-import { NoDatabaseError, TerrabaseError, safeConnectionInfo } from '@terrabase-v2/core';
+import { NoDatabaseError, TerrabaseError, redactDsn, safeConnectionInfo } from '@terrabase-v2/core';
 import { mapDb, type DbLike } from './map.js';
 import type { SchemaModel } from './model.js';
 
@@ -185,10 +185,17 @@ export async function inspectSchema(
     });
   };
 
+  // Normalize whatever escapes the introspection step into this package's typed,
+  // redacted error surface: our own errors pass through, connection failures degrade to
+  // NoDatabaseError, and anything else is wrapped so a raw driver error (which may embed
+  // the DSN with its password) never reaches the caller unredacted. Coded NO_DATABASE —
+  // the database could not be usefully read — but a plain TerrabaseError, distinct from
+  // the clean-connection NoDatabaseError, carrying the specific (redacted) cause.
   const surface = (err: unknown): never => {
     if (err instanceof TerrabaseError) throw err;
     if (isConnectionError(err)) throw new NoDatabaseError();
-    throw err;
+    const raw = err instanceof Error ? err.message : String(err);
+    throw new TerrabaseError('NO_DATABASE', redactDsn(raw));
   };
 
   if (validated.client !== undefined) {
