@@ -16,7 +16,7 @@ export const DraftMigrationSchema = z.object({
   rationale: z
     .string()
     .optional()
-    .describe('A brief explanation of what the SQL does and why it is safe.'),
+    .describe('A brief explanation of what the SQL does and any safety considerations to review.'),
 });
 
 export type DraftMigration = z.infer<typeof DraftMigrationSchema>;
@@ -32,10 +32,12 @@ export interface DraftMigrationArgs {
 
 const SYSTEM_PROMPT = [
   'You are a senior Postgres migration author.',
-  'Produce ONLY Postgres DDL/DML that implements the user intent as a safe migration.',
+  'Produce ONLY Postgres DDL/DML that implements the user intent.',
   'Prefer non-blocking, online-safe operations (e.g. CREATE INDEX CONCURRENTLY, add nullable',
   'columns then backfill, avoid rewriting large tables, avoid long-held locks).',
   'Do not include destructive statements unless the intent explicitly asks for them.',
+  'This output is a DRAFT: it is re-analyzed by a deterministic safety engine before any apply,',
+  'so do not assert that it is safe — just implement the intent as cleanly as you can.',
   'Return a JSON object matching the schema — no prose, no markdown fences.',
 ].join(' ');
 
