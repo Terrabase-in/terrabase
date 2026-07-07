@@ -54,6 +54,15 @@ importers:
         specifier: ^17.7.3
         version: 17.7.3
 
+  packages/pg-safety:
+    dependencies:
+      '@terrabase-v2/core':
+        specifier: workspace:*
+        version: link:../core
+      '@terrabase-v2/pg-ast':
+        specifier: workspace:*
+        version: link:../pg-ast
+
 packages:
 
   '@emnapi/core@1.11.1':
