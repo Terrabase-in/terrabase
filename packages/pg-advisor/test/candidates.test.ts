@@ -69,4 +69,27 @@ describe('extractCandidates', () => {
     // the outer filter column is still a candidate
     expect(cands).toContainEqual({ table: 't', column: 'a' });
   });
+
+  it('inspects HAVING clause columns', async () => {
+    const cands = await extractCandidates(
+      'SELECT customer_id FROM orders GROUP BY customer_id HAVING sum(total) > 100',
+    );
+    expect(cands).toContainEqual({ column: 'total' });
+  });
+
+  it('collects candidates from both sides of a set operation (UNION)', async () => {
+    const cands = await extractCandidates(
+      'SELECT * FROM a WHERE a.x = 1 UNION SELECT * FROM b WHERE b.y = 2',
+    );
+    expect(cands.map(key).sort()).toEqual(['a.x', 'b.y']);
+  });
+
+  it('collects candidates from a CTE body and the main query', async () => {
+    const cands = await extractCandidates(
+      'WITH cte AS (SELECT id FROM src WHERE src.flag = 1) SELECT * FROM cte WHERE cte.z = 3',
+    );
+    const keys = cands.map(key);
+    expect(keys).toContain('src.flag');
+    expect(keys).toContain('cte.z');
+  });
 });

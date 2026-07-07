@@ -10,7 +10,13 @@ export interface Candidate {
 }
 
 /** Statement-payload clauses whose column references make good index candidates. */
-const CANDIDATE_CLAUSES = ['whereClause', 'fromClause', 'groupClause', 'sortClause'] as const;
+const CANDIDATE_CLAUSES = [
+  'whereClause',
+  'fromClause',
+  'groupClause',
+  'sortClause',
+  'havingClause',
+] as const;
 
 /** Turn one `ColumnRef` payload (`{ fields: [...] }`) into a Candidate, or
  * `null` for `*` / `t.*` references (which are not index candidates). */
@@ -75,7 +81,50 @@ function collectColumnRefs(value: unknown, out: unknown[]): void {
   }
 }
 
-/** Collect the raw candidates (qualifier as written) from one statement payload. */
+/**
+ * Every `SELECT` payload reachable from a statement payload: the payload itself,
+ * both sides of a set operation (`larg`/`rarg` of a `UNION`/`EXCEPT`/`INTERSECT`,
+ * nested to any depth), and each CTE body (`withClause.ctes[].ctequery`). Each is
+ * examined independently so its own `FROM` scope and filter columns are seen —
+ * without this only the top payload's clauses are read, so set-operation and CTE
+ * queries yield nothing.
+ */
+function eachSelectPayload(payload: Record<string, unknown>): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  const stack: unknown[] = [payload];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (cur === null || typeof cur !== 'object' || Array.isArray(cur)) continue;
+    const p = cur as Record<string, unknown>;
+    out.push(p);
+
+    // Set operation: larg/rarg are bare SelectStmt payloads (or nested set-ops).
+    if (p['larg'] !== undefined) stack.push(p['larg']);
+    if (p['rarg'] !== undefined) stack.push(p['rarg']);
+
+    // CTE bodies: withClause.ctes[].CommonTableExpr.ctequery is a tagged SelectStmt.
+    const withClause = p['withClause'];
+    const ctes =
+      withClause !== null && typeof withClause === 'object'
+        ? (withClause as { ctes?: unknown }).ctes
+        : undefined;
+    if (Array.isArray(ctes)) {
+      for (const cte of ctes) {
+        const ctequery =
+          cte !== null && typeof cte === 'object'
+            ? (cte as { CommonTableExpr?: { ctequery?: unknown } }).CommonTableExpr?.ctequery
+            : undefined;
+        if (ctequery !== null && typeof ctequery === 'object') {
+          const inner = Object.values(ctequery)[0]; // unwrap { SelectStmt: payload }
+          if (inner !== null && typeof inner === 'object') stack.push(inner);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** Collect the raw candidates (qualifier as written) from one select payload. */
 function collectRawCandidates(payload: Record<string, unknown>): Candidate[] {
   const out: Candidate[] = [];
   for (const clause of CANDIDATE_CLAUSES) {
@@ -165,11 +214,13 @@ export async function extractCandidates(sql: string): Promise<Candidate[]> {
   for (const stmt of statements) {
     const payload = payloadOf(stmt.node);
     if (!payload) continue;
-    for (const candidate of collectRawCandidates(payload)) {
-      const dedupeKey = `${candidate.table ?? ''}\x00${candidate.column}`;
-      if (seen.has(dedupeKey)) continue;
-      seen.add(dedupeKey);
-      out.push(candidate);
+    for (const select of eachSelectPayload(payload)) {
+      for (const candidate of collectRawCandidates(select)) {
+        const dedupeKey = `${candidate.table ?? ''}\x00${candidate.column}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        out.push(candidate);
+      }
     }
   }
   return out;
@@ -193,14 +244,16 @@ export async function extractResolvedCandidates(sql: string): Promise<Candidate[
   for (const stmt of statements) {
     const payload = payloadOf(stmt.node);
     if (!payload) continue;
-    const scope = buildRelationScope(payload);
-    for (const candidate of collectRawCandidates(payload)) {
-      const table = resolveTable(candidate.table, scope);
-      if (table === undefined) continue;
-      const dedupeKey = `${table}\x00${candidate.column}`;
-      if (seen.has(dedupeKey)) continue;
-      seen.add(dedupeKey);
-      out.push({ table, column: candidate.column });
+    for (const select of eachSelectPayload(payload)) {
+      const scope = buildRelationScope(select);
+      for (const candidate of collectRawCandidates(select)) {
+        const table = resolveTable(candidate.table, scope);
+        if (table === undefined) continue;
+        const dedupeKey = `${table}\x00${candidate.column}`;
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        out.push({ table, column: candidate.column });
+      }
     }
   }
   return out;
