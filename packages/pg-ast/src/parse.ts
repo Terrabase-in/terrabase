@@ -1,0 +1,59 @@
+// packages/pg-ast/src/parse.ts
+import { parse, hasSqlDetails } from 'libpg-query';
+import type { Node, ParseResult } from 'libpg-query';
+import { ParseError } from '@terrabase-v2/core';
+
+/** One statement out of a (possibly multi-statement) parsed SQL string. */
+export interface ParsedStatement {
+  /** 0-based position of this statement among its siblings. */
+  index: number;
+  /** Exact source text of this statement, trimmed, semicolon excluded. */
+  sql: string;
+  /** The statement's AST node, e.g. `{ DropStmt: {...} }`. */
+  node: Node;
+  /** Byte offset of this statement within the original input. */
+  location: number;
+  /** Byte length of this statement within the original input. */
+  length: number;
+}
+
+function toParseError(err: unknown, sql: string): ParseError {
+  if (err instanceof Error && hasSqlDetails(err)) {
+    return new ParseError(err.sqlDetails.message, {
+      cursorPosition: err.sqlDetails.cursorPosition,
+      sql,
+    });
+  }
+  const message = err instanceof Error ? err.message : 'Unknown SQL parse error';
+  return new ParseError(message, { sql });
+}
+
+/**
+ * Parse `sql` (which may contain multiple `;`-separated statements) into one
+ * {@link ParsedStatement} per statement via libpg_query's real Postgres parser.
+ * Rejects with a {@link ParseError} (never libpg_query's own error type) on
+ * invalid SQL or empty input.
+ */
+export async function parseStatements(sql: string): Promise<ParsedStatement[]> {
+  // libpg_query's `parse()` is typed as `Promise<any>`; its resolved value is
+  // actually shaped like `ParseResult` (verified against the installed WASM parser).
+  const result = (await parse(sql).catch((err: unknown) => {
+    throw toParseError(err, sql);
+  })) as ParseResult;
+
+  const stmts = result.stmts ?? [];
+  return stmts.map((raw, index) => {
+    if (raw.stmt === undefined) {
+      throw new ParseError('Statement produced no AST node', { index, sql });
+    }
+    const location = raw.stmt_location ?? 0;
+    const length = raw.stmt_len ?? sql.length - location;
+    return {
+      index,
+      sql: sql.slice(location, location + length).trim(),
+      node: raw.stmt,
+      location,
+      length,
+    };
+  });
+}
