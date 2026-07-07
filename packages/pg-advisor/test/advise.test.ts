@@ -183,6 +183,21 @@ describe('adviseIndex — Tier-1 fallback (no HypoPG)', () => {
     expect(drop?.ddl).toBe('DROP INDEX orders_stale_idx');
   });
 
+  it('dedups an index that is both duplicate and unused into one drop rec', async () => {
+    const { runner } = makeRunner({
+      hypopg: false,
+      tier1: {
+        duplicate: [{ table_name: 'orders', index_name: 'shared_idx', duplicate_of: 'orig' }],
+        unused: [{ table_name: 'orders', index_name: 'shared_idx', index_scans: 0 }],
+      },
+    });
+    const recs = await adviseIndex(runner, sql);
+    const drops = recs.filter((r) => r.index === 'shared_idx');
+    expect(drops).toHaveLength(1);
+    // Higher-priority rationale wins: duplicate is emitted before unused.
+    expect(drops[0]?.kind).toBe('drop-duplicate-index');
+  });
+
   it('honours forceTier1 even when HypoPG is present', async () => {
     const { runner, calls } = makeRunner({
       hypopg: true,

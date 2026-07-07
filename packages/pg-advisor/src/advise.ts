@@ -206,9 +206,16 @@ async function adviseTier1(runner: QueryRunner): Promise<Recommendation[]> {
     });
   }
 
+  // A single index can surface as both a duplicate and an unused index. Dedup
+  // drop recommendations by index name, keeping the first (higher-priority)
+  // rationale — duplicates are collected before unused below.
+  const droppedIndexes = new Set<string>();
+
   const dup = await runner(DUPLICATE_INDEX_SQL);
   for (const raw of dup.rows) {
     const row = DuplicateIndexRow.parse(raw);
+    if (droppedIndexes.has(row.index_name)) continue;
+    droppedIndexes.add(row.index_name);
     recs.push({
       kind: 'drop-duplicate-index',
       table: row.table_name,
@@ -223,6 +230,8 @@ async function adviseTier1(runner: QueryRunner): Promise<Recommendation[]> {
   const unused = await runner(UNUSED_INDEX_SQL);
   for (const raw of unused.rows) {
     const row = UnusedIndexRow.parse(raw);
+    if (droppedIndexes.has(row.index_name)) continue;
+    droppedIndexes.add(row.index_name);
     recs.push({
       kind: 'drop-unused-index',
       table: row.table_name,
