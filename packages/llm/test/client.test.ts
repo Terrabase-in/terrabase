@@ -1,0 +1,86 @@
+import { describe, it, expect } from 'vitest';
+import { z } from 'zod';
+import { TerrabaseError } from '@terrabase-v2/core';
+import { createLlmClient, type ChatFn, type ChatFnRequest } from '../src/client.js';
+
+const Schema = z.object({ answer: z.string(), count: z.number().int() });
+
+/** A fake ChatFn that records every request and returns a scripted content sequence. */
+function scriptedChat(contents: string[]): { chat: ChatFn; requests: ChatFnRequest[] } {
+  const requests: ChatFnRequest[] = [];
+  let i = 0;
+  const chat: ChatFn = (req) => {
+    requests.push(req);
+    const content = contents[Math.min(i, contents.length - 1)] ?? '';
+    i += 1;
+    return Promise.resolve({ message: { content } });
+  };
+  return { chat, requests };
+}
+
+describe('createLlmClient.generateStructured', () => {
+  it('returns the parsed value and passes format + temperature 0 (happy path)', async () => {
+    const { chat, requests } = scriptedChat([JSON.stringify({ answer: 'ok', count: 2 })]);
+    const client = createLlmClient({ chat, model: 'test-model' });
+
+    const result = await client.generateStructured(Schema, { prompt: 'give me an answer' });
+
+    expect(result).toEqual({ answer: 'ok', count: 2 });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.model).toBe('test-model');
+    expect(requests[0]?.format).toBeDefined();
+    expect(requests[0]?.options?.temperature).toBe(0);
+    // the prompt is present as a user message
+    expect(
+      requests[0]?.messages.some(
+        (m) => m.role === 'user' && m.content.includes('give me an answer'),
+      ),
+    ).toBe(true);
+  });
+
+  it('includes the system prompt as a system message when provided', async () => {
+    const { chat, requests } = scriptedChat([JSON.stringify({ answer: 'ok', count: 1 })]);
+    const client = createLlmClient({ chat, model: 'm' });
+
+    await client.generateStructured(Schema, { system: 'you are a bot', prompt: 'hi' });
+
+    expect(requests[0]?.messages[0]).toEqual({ role: 'system', content: 'you are a bot' });
+  });
+
+  it('retries on invalid JSON then schema violation, feeding the error back, then succeeds', async () => {
+    const { chat, requests } = scriptedChat([
+      'not json at all',
+      JSON.stringify({ answer: 'ok' }), // missing `count` -> zod error
+      JSON.stringify({ answer: 'ok', count: 3 }),
+    ]);
+    const client = createLlmClient({ chat, model: 'm' });
+
+    const result = await client.generateStructured(Schema, { prompt: 'p', maxRetries: 2 });
+
+    expect(result).toEqual({ answer: 'ok', count: 3 });
+    expect(requests).toHaveLength(3);
+    // second call carries feedback about the invalid JSON
+    const secondMsgs = requests[1]?.messages ?? [];
+    expect(secondMsgs.some((m) => m.role === 'user' && /json/i.test(m.content))).toBe(true);
+    // third call carries feedback mentioning the missing `count` path
+    const thirdMsgs = requests[2]?.messages ?? [];
+    expect(thirdMsgs.some((m) => m.content.includes('count'))).toBe(true);
+    // the model's prior (bad) reply is echoed back as an assistant turn
+    expect(thirdMsgs.some((m) => m.role === 'assistant')).toBe(true);
+  });
+
+  it('throws TerrabaseError LLM_INVALID_OUTPUT after exhausting retries', async () => {
+    const { chat, requests } = scriptedChat(['still not json']);
+    const client = createLlmClient({ chat, model: 'm' });
+
+    await expect(
+      client.generateStructured(Schema, { prompt: 'p', maxRetries: 2 }),
+    ).rejects.toMatchObject({ code: 'LLM_INVALID_OUTPUT' });
+
+    // 1 initial + 2 retries = 3 attempts
+    expect(requests).toHaveLength(3);
+    await expect(
+      client.generateStructured(Schema, { prompt: 'p', maxRetries: 0 }),
+    ).rejects.toBeInstanceOf(TerrabaseError);
+  });
+});
