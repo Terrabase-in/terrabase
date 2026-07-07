@@ -12,6 +12,7 @@ export type TerrabaseErrorCode =
   | 'APPROVAL_REQUIRED'
   | 'BLOCKED_BY_SAFETY'
   | 'READ_ONLY'
+  | 'NO_TARGET'
   | 'CONFIG_ERROR'
   | 'VALIDATION_ERROR'
   | 'LLM_INVALID_OUTPUT'
@@ -51,6 +52,15 @@ export class NoLlmError extends TerrabaseError {
   constructor(message = 'Ollama is not reachable. Provide `sql` directly instead of `intent`.') {
     super('NO_LLM', message);
     this.name = 'NoLlmError';
+  }
+}
+
+export class NoTargetError extends TerrabaseError {
+  constructor(
+    message = 'No database target for this invocation. Declare TERRABASE_DATABASE_URL in the calling project, or pass an explicit dsn.',
+  ) {
+    super('NO_TARGET', message);
+    this.name = 'NoTargetError';
   }
 }
 
