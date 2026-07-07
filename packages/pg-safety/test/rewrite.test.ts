@@ -32,11 +32,67 @@ describe('table-rewrite rules (warn)', () => {
     );
   });
 
+  it('adding-field-with-default: only volatile function defaults rewrite on PG11+ (F2)', async () => {
+    // now()/current_timestamp are STABLE — no rewrite on PG11+.
+    expect(
+      await ruleIds('ALTER TABLE t ADD COLUMN c timestamptz DEFAULT now();', { pgVersion: 16 }),
+    ).not.toContain('adding-field-with-default');
+    expect(
+      await ruleIds('ALTER TABLE t ADD COLUMN c timestamptz DEFAULT current_timestamp;', {
+        pgVersion: 16,
+      }),
+    ).not.toContain('adding-field-with-default');
+    // upper() is IMMUTABLE — no rewrite on PG11+.
+    expect(
+      await ruleIds("ALTER TABLE t ADD COLUMN c text DEFAULT upper('x');", { pgVersion: 16 }),
+    ).not.toContain('adding-field-with-default');
+    // Volatile defaults still rewrite on PG11+.
+    await expectRule(
+      'ALTER TABLE t ADD COLUMN uid uuid DEFAULT gen_random_uuid();',
+      'adding-field-with-default',
+      'warn',
+      { pgVersion: 16 },
+    );
+    await expectRule(
+      'ALTER TABLE t ADD COLUMN r float8 DEFAULT random();',
+      'adding-field-with-default',
+      'warn',
+      { pgVersion: 16 },
+    );
+    // Before PG11 every default rewrites, even a STABLE function default.
+    await expectRule(
+      'ALTER TABLE t ADD COLUMN c timestamptz DEFAULT now();',
+      'adding-field-with-default',
+      'warn',
+      { pgVersion: 10 },
+    );
+  });
+
   it('adding-required-field fires on NOT NULL column without a default', async () => {
     await expectRule('ALTER TABLE users ADD COLUMN email text NOT NULL;', 'adding-required-field', 'warn');
     expect(
       await ruleIds("ALTER TABLE users ADD COLUMN email text NOT NULL DEFAULT '';", { pgVersion: 16 }),
     ).not.toContain('adding-required-field');
+  });
+
+  it('adding-field-with-default: serial/bigserial ADD COLUMN rewrites the table (F3)', async () => {
+    // serial expands to NOT NULL + a volatile nextval() default → rewrites on every version.
+    await expectRule(
+      'ALTER TABLE t ADD COLUMN id serial;',
+      'adding-field-with-default',
+      'warn',
+      { pgVersion: 16 },
+    );
+    await expectRule(
+      'ALTER TABLE t ADD COLUMN id bigserial;',
+      'adding-field-with-default',
+      'warn',
+      { pgVersion: 16 },
+    );
+    // A plain nullable column with no default is safe.
+    expect(await ruleIds('ALTER TABLE t ADD COLUMN id int;', { pgVersion: 16 })).not.toContain(
+      'adding-field-with-default',
+    );
   });
 
   it('ban-add-stored-generated-column fires on STORED generated column', async () => {

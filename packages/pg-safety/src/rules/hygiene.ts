@@ -6,6 +6,7 @@ import {
   columnDefsIn,
   baseTypeName,
   hasTypmods,
+  SERIAL_TYPES,
   type Rule,
   type RuleHit,
 } from '../context.js';
@@ -23,8 +24,6 @@ const DDL_TAGS = new Set([
   'CreateDomainStmt',
   'AlterDomainStmt',
 ]);
-
-const SERIAL_TYPES = new Set(['serial', 'bigserial', 'smallserial', 'serial2', 'serial4', 'serial8']);
 
 function colLabel(name: string | undefined): string {
   return name !== undefined ? `Column "${name}"` : 'A column';
@@ -66,16 +65,36 @@ export const hygieneRules: Rule[] = [
     detect(ctx) {
       const kind = transactionKind(ctx.node);
       if (kind !== 'TRANS_STMT_BEGIN' && kind !== 'TRANS_STMT_START') return undefined;
+      const hits: RuleHit[] = [];
+      // Nested BEGIN: a prior explicit BEGIN is still open when this one runs.
+      let openBefore = false;
+      for (const s of ctx.statements.slice(0, ctx.statementIndex)) {
+        const k = transactionKind(s.node);
+        if (k === 'TRANS_STMT_BEGIN' || k === 'TRANS_STMT_START') openBefore = true;
+        else if (k === 'TRANS_STMT_COMMIT' || k === 'TRANS_STMT_ROLLBACK') openBefore = false;
+      }
+      if (openBefore) {
+        hits.push({
+          message:
+            'This BEGIN opens a transaction while another is already open (a nested BEGIN); Postgres ignores it and issues a warning, so the inner block is not really a transaction.',
+          suggestion:
+            'Remove the redundant BEGIN, or COMMIT the outer transaction first — a single migration should manage one flat transaction boundary.',
+        });
+      }
+      // Unclosed BEGIN: no COMMIT/ROLLBACK after this one.
       const closed = ctx.statements.slice(ctx.statementIndex + 1).some((s) => {
         const k = transactionKind(s.node);
         return k === 'TRANS_STMT_COMMIT' || k === 'TRANS_STMT_ROLLBACK';
       });
-      if (closed) return undefined;
-      return {
-        message: 'This migration opens a transaction with BEGIN but never COMMITs (or ROLLBACKs) it.',
-        suggestion:
-          'Add an explicit COMMIT, or omit BEGIN entirely and let the migration runner manage the transaction boundary.',
-      };
+      if (!closed) {
+        hits.push({
+          message:
+            'This migration opens a transaction with BEGIN but never COMMITs (or ROLLBACKs) it.',
+          suggestion:
+            'Add an explicit COMMIT, or omit BEGIN entirely and let the migration runner manage the transaction boundary.',
+        });
+      }
+      return hits;
     },
   }),
   defineRule({

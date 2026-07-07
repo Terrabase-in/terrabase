@@ -5,9 +5,45 @@ import {
   alterCmds,
   columnDefOf,
   columnConstraints,
+  baseTypeName,
+  SERIAL_TYPES,
   type Rule,
   type RuleHit,
 } from '../context.js';
+
+/**
+ * Functions Postgres treats as VOLATILE: a column default calling one rewrites
+ * the table even on PG11+. STABLE/IMMUTABLE defaults (now(), upper(), …) do not.
+ */
+const VOLATILE_FUNCS = new Set([
+  'random',
+  'gen_random_uuid',
+  'uuid_generate_v1',
+  'uuid_generate_v4',
+  'nextval',
+  'clock_timestamp',
+  'timeofday',
+]);
+
+/** The last (base) name of a libpg_query `FuncCall.funcname`, e.g. `now` for `pg_catalog.now`. */
+function funcNameOf(call: unknown): string | undefined {
+  if (call === null || typeof call !== 'object') return undefined;
+  const funcname = (call as { funcname?: unknown }).funcname;
+  if (!Array.isArray(funcname) || funcname.length === 0) return undefined;
+  const last: unknown = funcname[funcname.length - 1];
+  if (last === null || typeof last !== 'object' || !('String' in last)) return undefined;
+  const sval = (last as { String: { sval?: unknown } }).String.sval;
+  return typeof sval === 'string' ? sval : undefined;
+}
+
+/** True when a default expression calls a known-volatile function (so it rewrites on PG11+). */
+function hasVolatileDefault(rawExpr: unknown): boolean {
+  if (rawExpr === undefined) return false;
+  return findAll(rawExpr, 'FuncCall').some((call) => {
+    const name = funcNameOf(call);
+    return name !== undefined && VOLATILE_FUNCS.has(name);
+  });
+}
 
 export const rewriteRules: Rule[] = [
   defineRule({
@@ -52,9 +88,20 @@ export const rewriteRules: Rule[] = [
         if (cmd.subtype !== 'AT_AddColumn') continue;
         const colDef = columnDefOf(cmd.def);
         if (colDef === undefined) continue;
+        // serial/bigserial carry no explicit default in the AST, but expand to
+        // NOT NULL + a volatile nextval() default, rewriting the table on every version.
+        const base = baseTypeName(colDef);
+        if (base !== undefined && SERIAL_TYPES.has(base)) {
+          hits.push({
+            message: `ADD COLUMN ... ${base} expands to a NOT NULL column with a volatile nextval() default, rewriting the whole table under an ACCESS EXCLUSIVE lock.`,
+            suggestion:
+              'Add a plain nullable bigint, create a sequence, backfill from it in batches, then attach the DEFAULT (or an identity) — instead of serial in one step.',
+          });
+          continue;
+        }
         const def = columnConstraints(colDef).find((c) => c.contype === 'CONSTR_DEFAULT');
         if (def === undefined) continue;
-        const volatile = def.raw_expr !== undefined && findAll(def.raw_expr, 'FuncCall').length > 0;
+        const volatile = hasVolatileDefault(def.raw_expr);
         if (!atLeast(ctx.pgVersion, 11)) {
           hits.push({
             message:
