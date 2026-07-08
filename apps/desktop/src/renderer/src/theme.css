@@ -1,0 +1,592 @@
+/* ============================================================================
+   Strata — terrabase-v2 desktop theme
+   Calm, on-device developer-tool aesthetic. Dark-first with a light variant.
+   The verdict-semantic palette (ok / info / warn / block) is the core signal.
+   ============================================================================ */
+
+:root,
+:root[data-theme='dark'] {
+  --bg: #0e1116;
+  --surface-1: #161b22;
+  --surface-2: #1c232d;
+  --surface-3: #232b36;
+  --border: #2a323d;
+  --border-strong: #384250;
+
+  --text: #e6edf3;
+  --text-muted: #9aa7b4;
+  --text-faint: #6b7683;
+
+  --accent: #2dd4bf;
+  --accent-strong: #14b8a6;
+  --accent-soft: rgba(45, 212, 191, 0.14);
+
+  --ok: #34d399;
+  --info: #38bdf8;
+  --warn: #fbbf24;
+  --block: #f87171;
+
+  --ok-soft: rgba(52, 211, 153, 0.14);
+  --info-soft: rgba(56, 189, 248, 0.14);
+  --warn-soft: rgba(251, 191, 36, 0.14);
+  --block-soft: rgba(248, 113, 113, 0.14);
+
+  --shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+  --radius: 10px;
+  --radius-sm: 7px;
+  --mono: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Menlo', monospace;
+  --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+}
+
+:root[data-theme='light'] {
+  --bg: #f5f7fa;
+  --surface-1: #ffffff;
+  --surface-2: #f0f3f7;
+  --surface-3: #e7ecf2;
+  --border: #dde3ea;
+  --border-strong: #c7d0da;
+
+  --text: #1a2029;
+  --text-muted: #566171;
+  --text-faint: #8a95a3;
+
+  --accent: #0d9488;
+  --accent-strong: #0f766e;
+  --accent-soft: rgba(13, 148, 136, 0.12);
+
+  --ok: #059669;
+  --info: #0284c7;
+  --warn: #b45309;
+  --block: #dc2626;
+
+  --ok-soft: rgba(5, 150, 105, 0.1);
+  --info-soft: rgba(2, 132, 199, 0.1);
+  --warn-soft: rgba(180, 83, 9, 0.1);
+  --block-soft: rgba(220, 38, 38, 0.1);
+
+  --shadow: 0 6px 24px rgba(15, 23, 42, 0.1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---- App shell ---------------------------------------------------------- */
+.shell {
+  display: grid;
+  grid-template-columns: 232px 1fr;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.sidebar {
+  background: var(--surface-1);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding: 14px 12px;
+  /* leave room for the macOS traffic lights (hiddenInset title bar) */
+  padding-top: 40px;
+  -webkit-app-region: drag;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px 16px;
+}
+.brand .mark {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: linear-gradient(150deg, var(--accent), var(--accent-strong));
+  display: grid;
+  place-items: center;
+  color: #04201d;
+  font-weight: 800;
+  font-size: 15px;
+}
+.brand .name {
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+.brand .sub {
+  color: var(--text-faint);
+  font-size: 11px;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  -webkit-app-region: no-drag;
+}
+.nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: var(--radius-sm);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+.nav button:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.nav button.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.nav .ico {
+  width: 16px;
+  text-align: center;
+  font-size: 14px;
+}
+
+.sidebar .spacer {
+  flex: 1;
+}
+
+.db-pill {
+  -webkit-app-region: no-drag;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.dot.on {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-soft);
+}
+.dot.off {
+  background: var(--text-faint);
+}
+
+/* ---- Main pane ---------------------------------------------------------- */
+.main {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 22px;
+  height: 56px;
+  border-bottom: 1px solid var(--border);
+  -webkit-app-region: drag;
+}
+.topbar h1 {
+  font-size: 15px;
+  font-weight: 650;
+  margin: 0;
+}
+.topbar .actions {
+  display: flex;
+  gap: 8px;
+  -webkit-app-region: no-drag;
+}
+.content {
+  flex: 1;
+  overflow: auto;
+  padding: 22px;
+}
+
+/* ---- Propose view: split ------------------------------------------------ */
+.split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  height: 100%;
+  min-height: 0;
+}
+@media (max-width: 1040px) {
+  .split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.panel {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.panel-head .label {
+  font-weight: 600;
+  font-size: 13px;
+}
+.panel-body {
+  padding: 14px 16px;
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+textarea.sql {
+  width: 100%;
+  flex: 1;
+  min-height: 220px;
+  resize: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.6;
+  padding: 14px 16px;
+  tab-size: 2;
+}
+textarea.sql::placeholder {
+  color: var(--text-faint);
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+select,
+input[type='text'] {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  font-size: 12.5px;
+  font-family: inherit;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+/* ---- Buttons ------------------------------------------------------------ */
+button.btn {
+  border-radius: var(--radius-sm);
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  transition: filter 0.12s ease;
+}
+button.btn:hover {
+  filter: brightness(1.08);
+}
+button.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button.btn.primary {
+  background: linear-gradient(150deg, var(--accent), var(--accent-strong));
+  border-color: transparent;
+  color: #04201d;
+}
+button.btn.ghost {
+  background: transparent;
+}
+.ml-auto {
+  margin-left: auto;
+}
+
+/* ---- Verdict badge / severity chips ------------------------------------ */
+.verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 12.5px;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+.verdict .dot {
+  width: 9px;
+  height: 9px;
+}
+.v-ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.v-info {
+  background: var(--info-soft);
+  color: var(--info);
+}
+.v-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.v-block {
+  background: var(--block-soft);
+  color: var(--block);
+}
+.v-ok .dot {
+  background: var(--ok);
+}
+.v-info .dot {
+  background: var(--info);
+}
+.v-warn .dot {
+  background: var(--warn);
+}
+.v-block .dot {
+  background: var(--block);
+}
+
+.chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.chip.info {
+  background: var(--info-soft);
+  color: var(--info);
+}
+.chip.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.chip.block {
+  background: var(--block-soft);
+  color: var(--block);
+}
+
+/* ---- Diagnostics -------------------------------------------------------- */
+.report-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.report-summary .count {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+
+.diag {
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  background: var(--surface-2);
+}
+.diag.info {
+  border-left-color: var(--info);
+}
+.diag.warn {
+  border-left-color: var(--warn);
+}
+.diag.block {
+  border-left-color: var(--block);
+}
+.diag-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.diag-head .title {
+  font-weight: 650;
+  font-size: 13.5px;
+}
+.diag-head .rule {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-faint);
+  margin-left: auto;
+}
+.diag .msg {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.diag .stmt {
+  font-size: 11px;
+  color: var(--text-faint);
+  margin-top: 4px;
+}
+.suggestion {
+  margin-top: 10px;
+  padding: 9px 11px;
+  background: var(--accent-soft);
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.suggestion b {
+  color: var(--accent);
+}
+
+/* ---- Empty / placeholder states ---------------------------------------- */
+.empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  text-align: center;
+  color: var(--text-faint);
+  padding: 30px;
+}
+.empty .big {
+  font-size: 30px;
+  margin-bottom: 10px;
+  opacity: 0.7;
+}
+.empty .head {
+  color: var(--text-muted);
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+/* ---- Tables (history) --------------------------------------------------- */
+table.grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+table.grid th {
+  text-align: left;
+  color: var(--text-faint);
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+table.grid td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+}
+table.grid td.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+/* ---- Settings ----------------------------------------------------------- */
+.settings-card {
+  max-width: 640px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px 22px;
+}
+.kv {
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  gap: 10px 16px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.kv .k {
+  color: var(--text-faint);
+  font-size: 12.5px;
+}
+.kv .val {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--text);
+}
+.divider {
+  height: 1px;
+  background: var(--border);
+  margin: 18px 0;
+}
+.note {
+  color: var(--text-faint);
+  font-size: 12px;
+  margin-top: 12px;
+}
+.status-line {
+  margin-top: 14px;
+  font-size: 13px;
+}
+.status-line.ok {
+  color: var(--ok);
+}
+.status-line.err {
+  color: var(--block);
+}
+
+.icon-btn {
+  -webkit-app-region: no-drag;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  width: 34px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 15px;
+}
+.icon-btn:hover {
+  color: var(--text);
+}
