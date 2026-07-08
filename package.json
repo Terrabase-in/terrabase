@@ -3,6 +3,16 @@
   "version": "0.0.0",
   "private": true,
   "description": "terrabase-v2 — LLM-assisted, safety-gated Postgres migrations exposed as an MCP server. Deterministic rules are authoritative; the LLM is advisory-only.",
+  "license": "Apache-2.0",
+  "author": "Terrabase.in",
+  "homepage": "https://terrabase.in",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Terrabase-in/terrabase.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Terrabase-in/terrabase/issues"
+  },
   "packageManager": "pnpm@10.18.2",
   "engines": {
     "node": ">=22.0.0",
