@@ -20,7 +20,7 @@
     "mcp": "pnpm --filter @terrabase-v2/mcp-server start"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["esbuild"]
+    "onlyBuiltDependencies": ["esbuild", "electron"]
   },
   "devDependencies": {
     "@eslint/js": "9.17.0",
