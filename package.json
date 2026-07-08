@@ -33,7 +33,7 @@
     "onlyBuiltDependencies": ["esbuild", "electron"]
   },
   "devDependencies": {
-    "@eslint/js": "9.17.0",
+    "@eslint/js": "9.39.4",
     "@types/node": "^22.10.2",
     "eslint": "9.17.0",
     "prettier": "3.4.2",
