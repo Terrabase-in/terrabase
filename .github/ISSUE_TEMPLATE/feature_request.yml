@@ -1,0 +1,47 @@
+name: Feature request
+description: Suggest a new capability, safety rule, or improvement.
+title: "feat: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea? Great. If you're proposing a new **safety rule**, describe
+        the dangerous pattern and how it can be detected deterministically from
+        the parser AST.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / motivation
+      description: What are you trying to do, and why is it hard today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What should happen? For safety rules, include the AST signal.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+    validations:
+      required: false
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - pg-safety (analyzer / rules)
+        - pg-ast (parser)
+        - pg-introspect
+        - pg-advisor
+        - pg-migrate (apply / ledger)
+        - llm
+        - mcp-server
+        - desktop (Strata)
+        - docs / tooling
+    validations:
+      required: false

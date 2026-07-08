@@ -1,0 +1,19 @@
+terrabase
+Copyright 2026 Terrabase.in
+
+This product includes software developed at Terrabase.in (https://terrabase.in).
+
+Licensed under the Apache License, Version 2.0. See the LICENSE file for terms.
+
+---
+
+This software bundles or depends on third-party open-source components,
+each distributed under its own license. Notable runtime dependencies include:
+
+- libpg_query (WASM) — PostgreSQL's SQL parser, BSD 3-Clause
+- node-postgres (pg) — MIT
+- Electron — MIT
+- React — MIT
+- @modelcontextprotocol/sdk — MIT
+
+See each package's license in node_modules for the full text.

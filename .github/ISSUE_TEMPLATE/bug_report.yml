@@ -1,0 +1,58 @@
+name: Bug report
+description: Report something that is broken or behaving incorrectly.
+title: "bug: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for filing a bug! A minimal SQL reproduction or a failing test is
+        the fastest path to a fix. **Do not include real credentials or DSNs.**
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+      placeholder: When I propose `ALTER TABLE …`, the analyzer reports SAFE but…
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The SQL, MCP call, or UI steps. Prefer a minimal case.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: component
+    attributes:
+      label: Component
+      description: Which package/app? e.g. pg-safety, mcp-server, desktop
+      placeholder: pg-safety
+    validations:
+      required: false
+  - type: input
+    id: pg-version
+    attributes:
+      label: Target Postgres version
+      placeholder: "16"
+    validations:
+      required: false
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: OS, Node version (`node -v`), pnpm version, terrabase commit.
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Confirmations
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: My report contains no real credentials, DSNs, or private data.
+          required: true
