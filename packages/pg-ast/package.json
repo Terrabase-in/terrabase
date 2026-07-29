@@ -20,6 +20,6 @@
   },
   "dependencies": {
     "@terrabase-v2/core": "workspace:*",
-    "libpg-query": "^17.7.3"
+    "libpg-query": "^17.7.4"
   }
 }

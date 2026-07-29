@@ -15,7 +15,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.29.0",
+    "@modelcontextprotocol/sdk": "1.30.0",
     "@terrabase-v2/core": "workspace:*",
     "@terrabase-v2/llm": "workspace:*",
     "@terrabase-v2/pg-advisor": "workspace:*",
