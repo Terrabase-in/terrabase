@@ -20,11 +20,11 @@
     "@terrabase-v2/pg-migrate": "workspace:*",
     "@terrabase-v2/pg-safety": "workspace:*",
     "js-yaml": "^4.1.0",
-    "pg": "^8.13.1"
+    "pg": "^8.23.0"
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9",
-    "@types/pg": "^8.11.10",
+    "@types/pg": "^8.23.1",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
