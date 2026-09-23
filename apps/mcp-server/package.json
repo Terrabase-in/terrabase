@@ -15,18 +15,18 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.29.0",
+    "@modelcontextprotocol/sdk": "1.30.0",
     "@terrabase-v2/core": "workspace:*",
     "@terrabase-v2/llm": "workspace:*",
     "@terrabase-v2/pg-advisor": "workspace:*",
     "@terrabase-v2/pg-introspect": "workspace:*",
     "@terrabase-v2/pg-migrate": "workspace:*",
     "@terrabase-v2/pg-safety": "workspace:*",
-    "pg": "^8.13.1",
-    "zod": "^4.4.3"
+    "pg": "^8.23.0",
+    "zod": "^4.6.5"
   },
   "devDependencies": {
     "@testcontainers/postgresql": "^10.13.2",
-    "@types/pg": "^8.11.10"
+    "@types/pg": "^8.23.1"
   }
 }
