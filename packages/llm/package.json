@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@terrabase-v2/core": "workspace:*",
-    "ollama": "^0.5.11",
-    "zod": "^4.4.3"
+    "ollama": "^0.6.3",
+    "zod": "^4.6.5"
   }
 }
